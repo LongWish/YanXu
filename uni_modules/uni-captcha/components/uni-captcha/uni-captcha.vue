@@ -2,7 +2,8 @@
 	<view class="captcha-box">
 		<view class="captcha-img-box">
 			<uni-icons class="loding" size="20px" color="#BBB" v-if="loging" type="spinner-cycle"></uni-icons>
-			<image class="captcha-img" :class="{opacity:loging}" @click="getImageCaptcha" :src="captchaBase64"
+			<button v-if="useUniId && !captchaBase64 && !loging" class="captcha-retry" @click="getImageCaptcha()">获取验证码</button>
+			<image v-if="!useUniId || captchaBase64" class="captcha-img" :class="{opacity:loging}" @click="getImageCaptcha" :src="captchaBase64"
 				mode="widthFix"></image>
 		</view>
 		<input @blur="focusCaptchaInput = false" :focus="focusCaptchaInput" type="text" class="captcha"
@@ -14,6 +15,7 @@
 	export default {
 		props: {
 			modelValue:String,
+			useUniId: Boolean,
 			value:String,
 			scene: {
 				type: String,
@@ -71,23 +73,29 @@
 		},
 		methods: {
 			getImageCaptcha(focus = true) {
+				if (this.loging) return
 				this.loging = true
 				if (focus) {
 					this.val = ''
 					this.focusCaptchaInput = true
 				}
-				const uniIdCo = uniCloud.importObject("uni-captcha-co", {
+				const objectName = this.useUniId ? "uni-id-co" : "uni-captcha-co"
+				const uniIdCo = uniCloud.importObject(objectName, {
 					customUI: true
 				})
-				uniIdCo.getImageCaptcha({
-						scene: this.scene
-					}).then(result => {
-						// console.log(result);
+				const method = this.useUniId
+					? (this.captchaBase64 ? 'refreshCaptcha' : 'createCaptcha')
+					: 'getImageCaptcha'
+				uniIdCo[method]({ scene: this.scene }).then(result => {
+					if (!result.captchaBase64) {
+						throw new Error(result.errMsg || result.msg || '验证码加载失败，请重试')
+					}
 						this.captchaBase64 = result.captchaBase64
 					})
 					.catch(e => {
+						this.captchaBase64 = ""
 						uni.showToast({
-							title: e.message,
+							title: e.errMsg || e.message || "验证码加载失败，请重试",
 							icon: 'none'
 						});
 					}).finally(e => {
@@ -99,6 +107,7 @@
 </script>
 
 <style lang="scss" scoped>
+	.captcha-retry { font-size: 12px; line-height: 32px; padding: 0 6px; }
 	.captcha-box {
 		/* #ifndef APP-NVUE */
 		display: flex;

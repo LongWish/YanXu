@@ -7,7 +7,7 @@ export default {
 	*/
   isAdmin: false, // 区分管理端与用户端
   loginTypes: ['username'],
-  showRegistration: false,
+  showRegistration: true,
   showPasswordRecovery: false,
   // 政策协议
   agreements: {
