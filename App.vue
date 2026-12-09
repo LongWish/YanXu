@@ -1,7 +1,10 @@
 <script>
+	import initUniIdPages from '@/uni_modules/uni-id-pages/init.js'
+
 	export default {
 		onLaunch: function() {
 			console.log('App Launch')
+			initUniIdPages()
 		},
 		onShow: function() {
 			console.log('App Show')

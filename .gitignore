@@ -2,3 +2,6 @@ unpackage/
 .DS_Store
 .hbuilderx/
 .hbuilderv/
+
+node_modules/
+uni_modules/uni-config-center/uniCloud/cloudfunctions/common/uni-config-center/uni-id/config.json

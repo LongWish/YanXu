@@ -1,0 +1,6 @@
+{
+  "passwordSecret": "<联调空间的密码密钥>",
+  "tokenSecret": "<联调空间的 Token 密钥>",
+  "tokenExpiresIn": 7200,
+  "tokenExpiresThreshold": 600
+}
