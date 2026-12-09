@@ -5,6 +5,18 @@
 			"style": { "navigationBarTitleText": "研序" }
 		},
 		{
+			"path": "pages/mobile/index",
+			"style": { "navigationBarTitleText": "个人工作台", "enablePullDownRefresh": true }
+		},
+		{
+			"path": "pages/manage/index",
+			"style": { "navigationBarTitleText": "项目管理", "enablePullDownRefresh": true }
+		},
+		{
+			"path": "pages/task/detail",
+			"style": { "navigationBarTitleText": "任务详情", "enablePullDownRefresh": true }
+		},
+		{
 			"path": "uni_modules/uni-id-pages/pages/login/login-withpwd",
 			"style": { "navigationBarTitleText": "登录研序" }
 		},
@@ -23,7 +35,7 @@
 	},
 	"uniIdRouter": {
 		"loginPage": "uni_modules/uni-id-pages/pages/login/login-withpwd",
-		"needLogin": ["pages/account/index"],
+		"needLogin": ["pages/account/index", "pages/mobile/index", "pages/manage/index", "pages/task/detail"],
 		"resToLogin": true
 	}
 }

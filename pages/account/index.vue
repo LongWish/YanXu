@@ -6,6 +6,12 @@
       <text class="label">用户 ID</text>
       <text class="uid" selectable>{{ uid }}</text>
     </view>
+    <view class="entries">
+      <navigator class="entry" url="/pages/mobile/index">个人工作台</navigator>
+      <!-- #ifdef H5 -->
+      <navigator class="entry" url="/pages/manage/index">项目管理</navigator>
+      <!-- #endif -->
+    </view>
     <button class="sign-out" :disabled="signingOut" @click="signOut">退出登录</button>
   </view>
 </template>
@@ -88,6 +94,8 @@ export default {
   margin-top: 6px;
   overflow-wrap: anywhere;
 }
+.entries { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+.entry { padding: 10px 14px; color: #12644f; border: 1px solid #dce5de; border-radius: 8px; }
 .sign-out {
   margin-top: 24px;
 }
