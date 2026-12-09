@@ -1,0 +1,38 @@
+[
+  {
+    "IndexName": "recipient_event",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        {
+          "Name": "recipientUid",
+          "Direction": "1"
+        },
+        {
+          "Name": "eventKey",
+          "Direction": "1"
+        }
+      ],
+      "MgoIsUnique": true
+    }
+  },
+  {
+    "IndexName": "recipient_time",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        {
+          "Name": "recipientUid",
+          "Direction": "1"
+        },
+        {
+          "Name": "createdAt",
+          "Direction": "-1"
+        },
+        {
+          "Name": "_id",
+          "Direction": "1"
+        }
+      ],
+      "MgoIsUnique": false
+    }
+  }
+]

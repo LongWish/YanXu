@@ -1,0 +1,14 @@
+[
+  {
+    "IndexName": "invite_hash",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        {
+          "Name": "codeHash",
+          "Direction": "1"
+        }
+      ],
+      "MgoIsUnique": true
+    }
+  }
+]

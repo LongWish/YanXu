@@ -1,0 +1,20 @@
+{
+  "bsonType": "object",
+  "permission": {"read":false,"create":false,"update":false,"delete":false,"count":false},
+  "required": ["taskId","versionNo","requestId","submittedBy","submittedAt","dueAtAtSubmission","summary","url","reviewStatus"],
+  "properties": {
+    "_id": {"bsonType":"string"},
+    "taskId": {"bsonType":"string"},
+    "versionNo": {"bsonType":"int","minimum":0},
+    "requestId": {"bsonType":"string"},
+    "submittedBy": {"bsonType":"string"},
+    "submittedAt": {"bsonType":"timestamp"},
+    "dueAtAtSubmission": {"bsonType":"timestamp"},
+    "summary": {"bsonType":"string"},
+    "url": {"bsonType":"string"},
+    "reviewStatus": {"bsonType":"string","enum":["pending","approved","returned"]},
+    "reviewedBy": {"bsonType":"string"},
+    "reviewedAt": {"bsonType":"timestamp"},
+    "reviewComment": {"bsonType":"string"}
+  }
+}

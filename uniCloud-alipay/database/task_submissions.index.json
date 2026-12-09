@@ -1,0 +1,34 @@
+[
+  {
+    "IndexName": "task_version",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        {
+          "Name": "taskId",
+          "Direction": "1"
+        },
+        {
+          "Name": "versionNo",
+          "Direction": "-1"
+        }
+      ],
+      "MgoIsUnique": true
+    }
+  },
+  {
+    "IndexName": "submission_request",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        {
+          "Name": "taskId",
+          "Direction": "1"
+        },
+        {
+          "Name": "requestId",
+          "Direction": "1"
+        }
+      ],
+      "MgoIsUnique": true
+    }
+  }
+]

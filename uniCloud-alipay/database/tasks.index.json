@@ -1,0 +1,82 @@
+[
+  {
+    "IndexName": "project_task",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        {
+          "Name": "projectId",
+          "Direction": "1"
+        },
+        {
+          "Name": "_id",
+          "Direction": "1"
+        }
+      ],
+      "MgoIsUnique": false
+    }
+  },
+  {
+    "IndexName": "project_due",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        {
+          "Name": "projectId",
+          "Direction": "1"
+        },
+        {
+          "Name": "dueAt",
+          "Direction": "1"
+        },
+        {
+          "Name": "_id",
+          "Direction": "1"
+        }
+      ],
+      "MgoIsUnique": false
+    }
+  },
+  {
+    "IndexName": "assignee_due",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        {
+          "Name": "assigneeUid",
+          "Direction": "1"
+        },
+        {
+          "Name": "dueAt",
+          "Direction": "1"
+        },
+        {
+          "Name": "_id",
+          "Direction": "1"
+        }
+      ],
+      "MgoIsUnique": false
+    }
+  },
+  {
+    "IndexName": "pending_review",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        {
+          "Name": "projectId",
+          "Direction": "1"
+        },
+        {
+          "Name": "status",
+          "Direction": "1"
+        },
+        {
+          "Name": "pendingSince",
+          "Direction": "1"
+        },
+        {
+          "Name": "_id",
+          "Direction": "1"
+        }
+      ],
+      "MgoIsUnique": false
+    }
+  }
+]

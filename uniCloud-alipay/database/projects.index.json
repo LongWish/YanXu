@@ -1,0 +1,18 @@
+[
+  {
+    "IndexName": "creator_request",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        {
+          "Name": "createdBy",
+          "Direction": "1"
+        },
+        {
+          "Name": "createRequestId",
+          "Direction": "1"
+        }
+      ],
+      "MgoIsUnique": true
+    }
+  }
+]

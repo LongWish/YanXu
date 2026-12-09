@@ -1,0 +1,16 @@
+{
+  "bsonType": "object",
+  "permission": {"read":false,"create":false,"update":false,"delete":false,"count":false},
+  "required": ["recipientUid","projectId","taskId","type","eventKey","createdAt"],
+  "properties": {
+    "_id": {"bsonType":"string"},
+    "recipientUid": {"bsonType":"string"},
+    "projectId": {"bsonType":"string"},
+    "taskId": {"bsonType":"string"},
+    "type": {"bsonType":"string","enum":["task_assigned","task_reassigned","deadline_changed","dependencies_changed","submission_approved","submission_returned","task_unlocked"]},
+    "eventKey": {"bsonType":"string"},
+    "createdAt": {"bsonType":"timestamp"},
+    "submissionId": {"bsonType":"string"},
+    "readAt": {"bsonType":"timestamp"}
+  }
+}

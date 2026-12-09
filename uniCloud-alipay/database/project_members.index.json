@@ -1,0 +1,58 @@
+[
+  {
+    "IndexName": "project_user",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        {
+          "Name": "projectId",
+          "Direction": "1"
+        },
+        {
+          "Name": "uid",
+          "Direction": "1"
+        }
+      ],
+      "MgoIsUnique": true
+    }
+  },
+  {
+    "IndexName": "user_joined",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        {
+          "Name": "uid",
+          "Direction": "1"
+        },
+        {
+          "Name": "joinedAt",
+          "Direction": "-1"
+        },
+        {
+          "Name": "_id",
+          "Direction": "1"
+        }
+      ],
+      "MgoIsUnique": false
+    }
+  },
+  {
+    "IndexName": "project_joined",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        {
+          "Name": "projectId",
+          "Direction": "1"
+        },
+        {
+          "Name": "joinedAt",
+          "Direction": "1"
+        },
+        {
+          "Name": "_id",
+          "Direction": "1"
+        }
+      ],
+      "MgoIsUnique": false
+    }
+  }
+]
