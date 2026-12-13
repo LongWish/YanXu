@@ -7,9 +7,12 @@
     <view v-if="error" class="notice">{{ error }}</view>
     <text v-if="busy && !task" class="meta">正在读取任务…</text>
     <template v-if="task">
-      <view class="panel">
-        <view class="row"><text class="section">任务要求</text><text class="pill" :class="{late: task.overdue}">{{ statusLabels[task.status] }}{{ task.overdue ? ' · 逾期' : '' }}</text></view>
-        <text class="meta">负责人 {{ people[task.assigneeUid] || '项目成员' }} · {{ formatTime(task.dueAt) }}</text>
+      <view class="panel task-summary">
+        <view class="row"><text class="section">任务要求</text><text class="pill" :class="[task.status, {late: task.overdue}]">{{ statusLabels[task.status] }}{{ task.overdue ? ' · 逾期' : '' }}</text></view>
+        <view class="pair task-facts">
+          <view class="metric-card"><text class="meta">负责人</text><text class="entry-title">{{ people[task.assigneeUid] || '项目成员' }}</text></view>
+          <view class="metric-card"><text class="meta">截止时间</text><text class="entry-title">{{ formatTime(task.dueAt) }}</text></view>
+        </view>
         <text class="label">交付物</text><text class="meta">{{ task.deliverable }}</text>
         <text class="label">验收要求</text><text class="meta">{{ task.acceptanceCriteria }}</text>
         <template v-if="task.prerequisiteIds.length">
@@ -21,12 +24,16 @@
       </view>
 
       <view class="panel" v-if="canSubmit">
+        <view v-if="latestReturn?.reviewComment" class="notice">
+          第 {{ latestReturn.versionNo }} 版退回意见：{{ latestReturn.reviewComment }}
+        </view>
         <text class="section">更新进展和成果</text>
         <text class="label">进展说明</text>
         <textarea class="field" v-model="progressNote" maxlength="4000" placeholder="记录当前完成情况" />
         <view class="actions"><button class="btn" :disabled="busy || !progressNote.trim()" @click="mutate('updateTaskProgress', { progressNote })">保存进展</button></view>
         <text class="label">成果说明</text><textarea class="field" v-model="summary" maxlength="4000" placeholder="说明这版交付的内容" />
         <text class="label">成果链接</text><input class="field" v-model="url" maxlength="2048" placeholder="https://…" />
+        <text class="meta">请确认组长或管理员可以打开此链接。</text>
         <view class="actions"><button class="btn primary" :disabled="busy || !summary.trim() || !url.trim()" @click="submit">{{ task.status === 'changes_requested' ? '提交修订版' : '提交审核' }}</button></view>
       </view>
 
@@ -57,7 +64,7 @@
         <view class="meta" v-if="!submissions.length">暂无提交</view>
         <view v-for="item in orderedSubmissions" :key="item.submissionId" class="panel">
           <view class="row"><text class="entry-title">第 {{ item.versionNo }} 版</text><text class="pill">{{ reviewLabels[item.reviewStatus] }}{{ requestedVersion === item.submissionId ? ' · 来自消息' : '' }}</text></view>
-          <text class="meta">{{ formatTime(item.submittedAt) }} · 当时截止 {{ formatTime(item.dueAtAtSubmission) }}</text>
+          <text class="meta">{{ people[item.submittedBy] || '项目成员' }} · {{ formatTime(item.submittedAt) }} · 当时截止 {{ formatTime(item.dueAtAtSubmission) }}</text>
           <text class="meta">{{ item.summary }}</text>
           <text v-if="item.reviewComment" class="meta">审核意见 {{ item.reviewComment }}</text>
           <view class="actions">
@@ -106,6 +113,11 @@ export default {
     canSubmit() { return this.mine && ['in_progress', 'changes_requested'].includes(this.task?.status) },
     beforeStart() { return ['ready', 'waiting'].includes(this.task?.status) },
     canEdit() { return this.manager && (this.beforeStart || ['in_progress', 'changes_requested'].includes(this.task?.status)) },
+    latestReturn() {
+      if (this.task?.status !== 'changes_requested') return null
+      return this.submissions.reduce((latest, item) =>
+        item.reviewStatus === 'returned' && (!latest || item.versionNo > latest.versionNo) ? item : latest, null)
+    },
     activeSubmission() { return this.task?.status === 'pending_review' ? this.submissions.find(item => item.submissionId === this.task.currentSubmissionId) : null },
     orderedSubmissions() {
       if (!this.requestedVersion) return this.submissions
@@ -164,6 +176,10 @@ export default {
     submit() {
       const summary = this.summary.trim()
       const url = this.url.trim()
+      if (!/^https?:\/\/[^\s/?#]+[^\s]*$/i.test(url)) {
+        this.error = '请输入有效的 http 或 https 成果链接'
+        return
+      }
       if (this.submitAttempt?.summary !== summary || this.submitAttempt?.url !== url) this.submitAttempt = { summary, url, requestId: requestId() }
       return this.mutate('submitTask', this.submitAttempt, () => { this.summary = ''; this.url = ''; this.submitAttempt = null })
     },
@@ -186,5 +202,10 @@ export default {
 
 <style scoped lang="scss">
 @import '../workspace.scss';
+
+.task-summary { background: $paper; background-image: linear-gradient(145deg, $mint, $paper 64%); }
+.task-facts { margin: 14px 0; }
+.task-facts .meta { margin: 0 0 3px; }
+.task-summary .entry + .entry { margin-top: 7px; }
 .link { text-decoration: none; box-sizing: border-box; }
 </style>

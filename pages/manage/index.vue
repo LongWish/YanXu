@@ -11,7 +11,7 @@
         <text v-if="busy && !projects.length" class="meta">正在读取项目…</text>
         <text v-else-if="!projects.length && !error" class="meta">还没有可管理的项目</text>
         <view class="stack">
-          <button v-for="item in projects" :key="item.projectId" class="entry" :disabled="busy" @click="selectProject(item.projectId)">
+          <button v-for="item in projects" :key="item.projectId" class="entry" :class="{selected: project?.projectId === item.projectId}" :disabled="busy" @click="selectProject(item.projectId)">
             <view class="row"><text class="entry-title">{{ item.name }}</text><text class="pill">{{ roleLabels[item.role] }}</text></view>
             <text class="meta">截止 {{ formatTime(item.dueAt) }}</text>
           </button>
@@ -49,14 +49,14 @@
             </view>
           </view>
 
-          <view class="panel" v-if="progress">
+          <view class="panel overview-panel" v-if="progress">
             <text class="section">进度概览</text>
-            <view class="pair"><view><text class="metric">{{ progress.approved }}/{{ progress.total }}</text><text class="meta">通过任务</text></view><view><text class="metric">{{ progress.overdue }}</text><text class="meta">逾期任务</text></view></view>
+            <view class="pair"><view class="metric-card"><text class="metric">{{ progress.approved }}/{{ progress.total }}</text><text class="meta">通过任务</text></view><view class="metric-card"><text class="metric">{{ progress.overdue }}</text><text class="meta">逾期任务</text></view></view>
           </view>
 
           <view class="panel">
             <text class="section">成员与分工</text>
-            <view v-for="member in members" :key="member.uid" class="row">
+            <view v-for="member in members" :key="member.uid" class="row member-row">
               <view><text class="entry-title">{{ member.nickname }}</text><text class="meta">{{ roleLabels[member.role] }} · 已通过 {{ assignees[member.uid]?.counts.approved || 0 }}/{{ totalFor(member.uid) }}</text></view>
               <button v-if="project.role === 'owner' && member.role !== 'owner'" class="btn" :disabled="busy" @click="changeRole(member)">{{ member.role === 'admin' ? '撤销管理员' : '设为管理员' }}</button>
             </view>
@@ -81,12 +81,50 @@
               </checkbox-group>
               <view class="actions"><button class="btn primary" :disabled="busy || !taskForm.title.trim() || !taskForm.assigneeUid || !taskForm.deliverable.trim() || !taskForm.acceptanceCriteria.trim()" @click="saveTask">确认派发</button></view>
             </template>
-            <text v-if="!tasks.length" class="meta">这个项目还没有任务</text>
-            <view class="stack">
-              <button v-for="task in tasks" :key="task.taskId" class="entry" @click="openTask(task.taskId)">
-                <view class="row"><text class="entry-title">{{ task.title }}</text><text class="pill" :class="{late: task.overdue}">{{ statusLabels[task.status] }}{{ task.overdue ? ' · 逾期' : '' }}</text></view>
-                <text class="meta">{{ names[task.assigneeUid] || '项目成员' }} · {{ formatTime(task.dueAt) }}</text>
-                <text class="meta" v-if="task.prerequisiteIds.length">前置：{{ task.prerequisiteIds.map(id => taskNames[id] || '前置任务').join('、') }}</text>
+            <view class="actions filters" v-if="tasks.length">
+              <button class="btn" :class="{selected: taskView === 'network'}" @click="taskView = 'network'">工作网络图</button>
+              <button class="btn" :class="{selected: taskView === 'list'}" @click="taskView = 'list'">任务列表</button>
+            </view>
+            <view v-if="taskView === 'network'">
+              <text v-if="dependencyDraft" class="meta">依赖预览 · 尚未保存</text>
+              <task-network :tasks="networkTasks" :names="names" :selected-id="selectedTaskId" editable @select-task="selectNetworkTask" />
+              <view v-if="selectedTask" class="panel dependency-panel">
+                <view class="row">
+                  <text class="section">{{ selectedTask.title }}</text>
+                  <button class="btn" @click="openTask(selectedTask.taskId)">查看任务</button>
+                </view>
+                <text v-if="selectedTask.blockingTaskIds?.length" class="meta">
+                  等待通过：{{ selectedTask.blockingTaskIds.map(id => taskNames[id] || '前置任务').join('、') }}
+                </text>
+                <view v-if="dependencyDraft">
+                  <text class="label">选择前置任务</text>
+                  <checkbox-group @change="dependencyDraft.ids = $event.detail.value">
+                    <label v-for="candidate in dependencyCandidates" :key="candidate.taskId" class="row dependency-choice">
+                      <text>{{ candidate.title }}</text>
+                      <checkbox :value="candidate.taskId" :checked="dependencyDraft.ids.includes(candidate.taskId)" :disabled="busy" color="#356746" />
+                    </label>
+                  </checkbox-group>
+                  <text v-if="dependencyError" class="notice dependency-error">{{ dependencyError }}</text>
+                  <view class="actions">
+                    <button class="btn primary" :disabled="busy" @click="saveDependencies">保存依赖</button>
+                    <button class="btn" :disabled="busy" @click="cancelDependencies">取消</button>
+                  </view>
+                </view>
+                <view v-else-if="canEditDependencies" class="actions">
+                  <button class="btn" :disabled="busy" @click="editDependencies">编辑依赖</button>
+                </view>
+                <text v-else class="meta">任务已开始，依赖已锁定</text>
+              </view>
+            </view>
+            <text v-else-if="!tasks.length" class="meta">这个项目还没有任务</text>
+            <view v-else class="stack">
+              <button v-for="task in tasks" :key="task.taskId" class="entry task-entry" :class="[task.status, {late: task.overdue}]" @click="openTask(task.taskId)">
+                <text class="task-mark" aria-hidden="true">{{ task.overdue ? '!' : task.status === 'approved' ? '✓' : '○' }}</text>
+                <view class="task-copy">
+                  <view class="row"><text class="entry-title">{{ task.title }}</text><text class="pill" :class="[task.status, {late: task.overdue}]">{{ statusLabels[task.status] }}{{ task.overdue ? ' · 逾期' : '' }}</text></view>
+                  <text class="meta">{{ names[task.assigneeUid] || '项目成员' }} · {{ formatTime(task.dueAt) }}</text>
+                  <text class="meta" v-if="task.prerequisiteIds.length">前置：{{ task.prerequisiteIds.map(id => taskNames[id] || '前置任务').join('、') }}</text>
+                </view>
               </button>
             </view>
           </view>
@@ -110,22 +148,67 @@
 <script>
 import { callProject, listAll, statusLabels, roleLabels, dateParts, formatTime, deadline, requestId, taskUrl } from '@/services/project.js'
 
+import TaskNetwork from '@/components/task-network/task-network.vue'
+import { formatDependencyError, withPrerequisites } from '@/services/task-network.mjs'
+
 export default {
+  components: { TaskNetwork },
   data() {
     return {
       projects: [], project: null, members: [], tasks: [], reviews: [], progress: null, invite: null,
+      taskView: 'network', selectedTaskId: '', dependencyDraft: null, dependencyError: '',
       form: null, createAttempt: null, taskForm: null, busy: false, error: '', statusLabels, roleLabels
     }
   },
   computed: {
     names() { return Object.fromEntries(this.members.map(member => [member.uid, member.nickname])) },
     taskNames() { return Object.fromEntries(this.tasks.map(task => [task.taskId, task.title])) },
+    selectedTask() { return this.tasks.find(task => task.taskId === this.selectedTaskId) },
+    canEditDependencies() { return ['ready', 'waiting'].includes(this.selectedTask?.status) },
+    dependencyCandidates() { return this.tasks.filter(task => task.taskId !== this.selectedTaskId) },
+    networkTasks() {
+      return this.dependencyDraft
+        ? withPrerequisites(this.tasks, this.selectedTaskId, this.dependencyDraft.ids)
+        : this.tasks
+    },
     assignees() { return Object.fromEntries((this.progress?.byAssignee || []).map(member => [member.uid, member])) }
   },
   onShow() { this.load() },
   onPullDownRefresh() { this.load().finally(() => uni.stopPullDownRefresh()) },
   methods: {
     formatTime,
+    selectNetworkTask(taskId) {
+      if (!this.dependencyDraft && !this.busy) this.selectedTaskId = taskId
+    },
+    editDependencies() {
+      if (!this.canEditDependencies) return
+      this.dependencyError = ''
+      this.dependencyDraft = {
+        version: this.selectedTask.version,
+        ids: [...this.selectedTask.prerequisiteIds]
+      }
+    },
+    cancelDependencies() { this.dependencyDraft = null; this.dependencyError = '' },
+    saveDependencies() {
+      return this.run(async () => {
+        const { version, ids } = this.dependencyDraft
+        const taskId = this.selectedTaskId
+        const projectId = this.project.projectId
+        this.dependencyError = ''
+        try {
+          await callProject('updateTaskPlan', { taskId, version, changes: { prerequisiteIds: ids } })
+        } catch (error) {
+          if (['VERSION_CONFLICT', 'TASK_LOCKED'].includes(error.code)) {
+            try { await this.readProject(projectId) } catch (_) { /* Keep the original error. */ }
+          }
+          this.dependencyError = formatDependencyError(error, this.taskNames)
+          return
+        }
+        this.cancelDependencies()
+        await this.readProject(projectId)
+        uni.showToast({ title: '依赖已保存', icon: 'success' })
+      })
+    },
     async run(job) {
       if (this.busy) return
       this.busy = true
@@ -152,7 +235,13 @@ export default {
       })
     },
     async readProject(projectId) {
-      if (this.project?.projectId !== projectId) { this.invite = null; this.taskForm = null; this.project = null }
+      if (this.project?.projectId !== projectId) {
+        this.invite = null
+        this.taskForm = null
+        this.project = null
+        this.selectedTaskId = ''
+        this.cancelDependencies()
+      }
       const project = await callProject('getProject', { projectId })
       if (!['owner', 'admin'].includes(project.role)) {
         this.project = null
@@ -216,4 +305,10 @@ export default {
 
 <style scoped lang="scss">
 @import '../workspace.scss';
+
+.overview-panel { background: $paper; background-image: linear-gradient(140deg, $mint, $paper 72%); }
+.dependency-panel .section { max-width: 100%; }
+.dependency-choice { padding: 8px 0; border-bottom: 1px solid $edge; }
+.dependency-choice > text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.dependency-error { display: block; margin: 10px 0; }
 </style>

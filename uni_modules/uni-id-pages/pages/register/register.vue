@@ -112,4 +112,5 @@ export default {
   margin-top: 12px;
   font-size: 14px;
 }
+@import "@/styles/yanxu-auth.scss";
 </style>
