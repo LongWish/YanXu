@@ -1,19 +1,24 @@
 <template>
-  <view v-if="uid" class="account">
-    <image v-if="profile.avatar_file?.url" class="avatar" :src="profile.avatar_file.url" />
-    <text class="title">{{ profile.nickname || profile.username || '我的账户' }}</text>
-    <view class="identity">
+  <view v-if="uid" class="work"><view class="frame account">
+    <view class="top account-header">
+      <view>
+        <image v-if="profile.avatar_file?.url" class="avatar" :src="profile.avatar_file.url" />
+        <text class="brand">研序</text>
+        <text class="heading">{{ profile.nickname || profile.username || '我的账户' }}</text>
+      </view>
+    </view>
+    <view class="panel identity">
       <text class="label">用户 ID</text>
       <text class="uid" selectable>{{ uid }}</text>
     </view>
-    <view class="entries">
-      <navigator class="entry" url="/pages/mobile/index">个人工作台</navigator>
+    <view class="panel stack">
+      <navigator class="entry account-entry" url="/pages/mobile/index">个人工作台</navigator>
       <!-- #ifdef H5 -->
-      <navigator class="entry" url="/pages/manage/index">项目管理</navigator>
+      <navigator class="entry account-entry" url="/pages/manage/index">项目管理</navigator>
       <!-- #endif -->
     </view>
-    <button class="sign-out" :disabled="signingOut" @click="signOut">退出登录</button>
-  </view>
+    <button class="btn sign-out" :disabled="signingOut" @click="signOut">退出登录</button>
+  </view></view>
 </template>
 
 <script>
@@ -55,48 +60,15 @@ export default {
 }
 </script>
 
-<style scoped>
-.account {
-  box-sizing: border-box;
-  max-width: 520px;
-  margin: 0 auto;
-  padding: 48px 24px;
-  color: #182720;
-}
-.avatar {
-  display: block;
-  width: 56px;
-  height: 56px;
-  margin-bottom: 20px;
-  border-radius: 50%;
-}
-.title {
-  display: block;
-  margin-bottom: 28px;
-  font-size: 26px;
-  font-weight: 700;
-}
-.identity {
-  padding: 18px;
-  border: 1px solid #dce5de;
-  border-radius: 10px;
-  background: #fff;
-}
-.label,
-.uid {
-  display: block;
-}
-.label {
-  color: #495951;
-  font-size: 13px;
-}
-.uid {
-  margin-top: 6px;
-  overflow-wrap: anywhere;
-}
-.entries { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
-.entry { padding: 10px 14px; color: #12644f; border: 1px solid #dce5de; border-radius: 8px; }
-.sign-out {
-  margin-top: 24px;
-}
+<style scoped lang="scss">
+@import '../workspace.scss';
+
+.account { max-width: 510px; }
+.account-header { align-items: center; }
+.avatar { display: block; width: 54px; height: 54px; margin-bottom: 12px; border-radius: 50%; }
+.identity .label { margin-top: 0; }
+.uid { display: block; overflow-wrap: anywhere; }
+.account-entry { font-weight: 700; }
+.account-entry::after { content: '›'; float: right; color: $accent; }
+.sign-out { margin-top: 3px; }
 </style>

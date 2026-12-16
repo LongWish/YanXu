@@ -5,12 +5,12 @@
       <button class="btn" @click="load" :disabled="loading">刷新</button>
     </view>
     <view v-if="error" class="notice">{{ error }}</view>
-    <view class="actions">
+    <view class="tabs">
       <button v-for="tab in tabs" :key="tab" class="btn" :class="{selected: selected === tab}" :disabled="loading" @click="setTab(tab)">{{ tab }}</button>
     </view>
     <view v-if="selected === '我的任务'" class="panel">
       <text class="section">我的任务</text>
-      <view class="actions">
+      <view class="actions filters">
         <button v-for="view in views" :key="view.id" class="btn" :class="{selected: query.view === view.id}" :disabled="loading" @click="filter('view', view.id)">{{ view.label }}</button>
       </view>
       <view class="pair">
@@ -21,9 +21,12 @@
       <text v-if="loading" class="meta">正在读取任务…</text>
       <text v-else-if="!error && !tasks.length" class="meta">当前筛选下没有任务</text>
       <view class="stack">
-        <button v-for="task in tasks" :key="task.taskId" class="entry" @click="openTask(task.taskId)">
-          <view class="row"><text class="entry-title">{{ task.title }}</text><text class="pill" :class="{late: task.overdue}">{{ statusLabels[task.status] }}{{ task.overdue ? ' · 逾期' : '' }}</text></view>
-          <text class="meta">{{ task.projectName }} · {{ formatTime(task.dueAt) }}</text>
+        <button v-for="task in tasks" :key="task.taskId" class="entry task-entry" :class="[task.status, {late: task.overdue}]" @click="openTask(task.taskId)">
+          <text class="task-mark" aria-hidden="true">{{ task.overdue ? '!' : task.status === 'approved' ? '✓' : '○' }}</text>
+          <view class="task-copy">
+            <view class="row"><text class="entry-title">{{ task.title }}</text><text class="pill" :class="[task.status, {late: task.overdue}]">{{ statusLabels[task.status] }}{{ task.overdue ? ' · 逾期' : '' }}</text></view>
+            <text class="meta">{{ task.projectName }} · {{ formatTime(task.dueAt) }}</text>
+          </view>
         </button>
       </view>
     </view>
@@ -39,8 +42,14 @@
           <text class="meta">{{ project.goal }} · {{ formatTime(project.dueAt) }}</text>
         </button>
         <view v-if="projectDetail?.projectId === project.projectId" class="panel">
-          <text class="section">项目分工 · {{ projectDetail.progress.approved }}/{{ projectDetail.progress.total }}</text>
-          <view v-for="task in projectDetail.tasks" :key="task.taskId">
+          <view class="row">
+            <text class="section">项目分工 · {{ projectDetail.progress.approved }}/{{ projectDetail.progress.total }}</text>
+            <button v-if="projectDetail.tasks.length" class="btn" @click="showProjectNetwork = !showProjectNetwork">
+              {{ showProjectNetwork ? '任务列表' : '工作网络图' }}
+            </button>
+          </view>
+          <task-network v-if="showProjectNetwork" :tasks="projectDetail.tasks" :names="projectDetail.names" @select-task="openTask" />
+          <view v-for="task in showProjectNetwork ? [] : projectDetail.tasks" :key="task.taskId">
             <button class="entry" @click="openTask(task.taskId)">
               <text class="entry-title">{{ task.title }}</text>
               <text class="meta">{{ projectDetail.names[task.assigneeUid] || '成员' }} · {{ statusLabels[task.status] }}</text>
@@ -68,10 +77,13 @@
 <script>
 import { callProject, listAll, statusLabels, roleLabels, formatTime, taskUrl } from '@/services/project.js'
 
+import TaskNetwork from '@/components/task-network/task-network.vue'
+
 export default {
+  components: { TaskNetwork },
   data() {
     return {
-      selected: '我的任务', tabs: ['我的任务', '我的项目', '消息'],
+      showProjectNetwork: false, selected: '我的任务', tabs: ['我的任务', '我的项目', '消息'],
       views: [{ id: 'todo', label: '待办' }, { id: 'today', label: '今日到期' }, { id: 'overdue', label: '逾期' }, { id: 'pending_review', label: '待审核' }],
       query: { view: 'todo', date: '', projectId: '' }, tasks: [], projectList: [], messages: [], projectDetail: null,
       statusLabels, roleLabels, error: '', loading: false, code: '',
@@ -120,6 +132,7 @@ export default {
       })
     },
     showProject(projectId) {
+      this.showProjectNetwork = false
       if (this.projectDetail?.projectId === projectId) { this.projectDetail = null; return }
       return this.run(() => this.readProject(projectId))
     },

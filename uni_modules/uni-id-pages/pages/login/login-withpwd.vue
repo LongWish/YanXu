@@ -171,4 +171,5 @@
 	.link {
 		font-size: 12px;
 	}
+@import "@/styles/yanxu-auth.scss";
 </style>
