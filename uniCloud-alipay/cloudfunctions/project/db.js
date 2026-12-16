@@ -62,9 +62,17 @@ async function all(collection, filter) {
   return records
 }
 
+function isActiveMember(row) {
+  return Boolean(row && (row.status === undefined || row.status === 'active'))
+}
+
+function activeMemberStatus() {
+  return command.or(command.eq('active'), command.exists(false))
+}
+
 async function member(source, projectId, uid, roles) {
   const row = await getDoc(source, 'project_members', identifier(projectId, uid))
-  ensure(row && (!roles || roles.includes(row.role)), 'FORBIDDEN', '没有此项目的操作权限')
+  ensure(isActiveMember(row) && (!roles || roles.includes(row.role)), 'FORBIDDEN', '没有此项目的操作权限')
   return row
 }
 
@@ -99,6 +107,6 @@ async function projectWrite(projectId, operation) {
 }
 
 module.exports = {
-  BusinessError, all, command, db, ensure, getDoc, hash, identifier,
-  inTransaction, member, page, projectWrite, requiredText, timestamp
+  BusinessError, activeMemberStatus, all, command, db, ensure, getDoc, hash, identifier,
+  inTransaction, isActiveMember, member, page, projectWrite, requiredText, timestamp
 }

@@ -1,7 +1,7 @@
 const uniIdCommon = require('uni-id-common')
 const projects = require('./projects')
 const tasks = require('./tasks')
-const { BusinessError, command, db, ensure, getDoc, page, requiredText } = require('./db')
+const { BusinessError, activeMemberStatus, command, db, ensure, getDoc, member, page, requiredText } = require('./db')
 
 function notificationView({ _id, eventKey, recipientUid, ...message }) {
   return { ...message, notificationId: _id, readAt: message.readAt ?? null }
@@ -18,13 +18,20 @@ async function namesById(collection, ids, field) {
 const notifications = {
   async listMyNotifications(uid, input) {
     const result = await page('notifications', { recipientUid: uid }, input, [['createdAt', 'desc']])
+    if (!result.items.length) return result
+    const projectIds = [...new Set(result.items.map(row => row.projectId))]
+    const { data: memberships } = await db.collection('project_members')
+      .where({ uid, projectId: command.in(projectIds), status: activeMemberStatus() })
+      .field({ projectId: true }).limit(projectIds.length).get()
+    const visibleProjects = new Set(memberships.map(row => row.projectId))
+    const visible = result.items.filter(row => visibleProjects.has(row.projectId))
     const [projects, tasks] = await Promise.all([
-      namesById('projects', result.items.map(row => row.projectId), 'name'),
-      namesById('tasks', result.items.map(row => row.taskId), 'title')
+      namesById('projects', visible.map(row => row.projectId), 'name'),
+      namesById('tasks', visible.map(row => row.taskId), 'title')
     ])
     return {
       ...result,
-      items: result.items.map(row => ({
+      items: visible.map(row => ({
         ...notificationView(row),
         projectName: projects.get(row.projectId) ?? null,
         taskTitle: tasks.get(row.taskId) ?? null
@@ -36,6 +43,7 @@ const notifications = {
     const notificationId = requiredText(input.notificationId, '消息 ID', 128)
     const message = await getDoc(db, 'notifications', notificationId)
     ensure(message && message.recipientUid === uid, 'NOT_FOUND', '消息不存在')
+    await member(db, message.projectId, uid)
     if (message.readAt !== undefined) return notificationView(message)
     const readAt = Date.now()
     const result = await db.collection('notifications').where({

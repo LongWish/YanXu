@@ -102,6 +102,13 @@ async function notify(transaction, task, recipientUid, type, revision, submissio
   await transaction.collection('notifications').add(record)
 }
 
+async function notifyReassignment(transaction, task, assigneeUid, revision) {
+  if (task.assigneeUid === assigneeUid) return
+  for (const recipient of [task.assigneeUid, assigneeUid]) {
+    await notify(transaction, task, recipient, 'task_reassigned', revision)
+  }
+}
+
 function readTask(source, taskId) {
   return getDoc(source, 'tasks', taskId).then(task => {
     ensure(task, 'NOT_FOUND', '任务不存在')
@@ -227,11 +234,7 @@ module.exports = {
         fields.prerequisiteIds = dependencies(prerequisiteList(changes.prerequisiteIds), graph, task._id)
       }
       const updated = await patchTask(transaction, task, fields)
-      if (updated.assigneeUid !== task.assigneeUid) {
-        for (const recipient of [task.assigneeUid, updated.assigneeUid]) {
-          await notify(transaction, task, recipient, 'task_reassigned', project.revision)
-        }
-      }
+      await notifyReassignment(transaction, task, updated.assigneeUid, project.revision)
       if (updated.dueAt !== task.dueAt) {
         await notify(transaction, updated, updated.assigneeUid, 'deadline_changed', project.revision)
       }
@@ -242,6 +245,21 @@ module.exports = {
         }
       }
       return taskView(updated, graph)
+    })
+  },
+
+  async handoffTask(uid, input) {
+    const assigneeUid = requiredText(input.assigneeUid, '接手成员 ID', 128)
+    return taskWrite(uid, input, async (transaction, project, task, actor) => {
+      ensure(actor.role === 'owner', 'FORBIDDEN', '只有组长可以交接任务')
+      ensure(task.version === input.version, 'VERSION_CONFLICT', '任务已被更新，请刷新')
+      ensure(activeStates.includes(task.status), 'TASK_LOCKED', '待审核的任务请先完成审核，已通过的任务保留原执行人')
+      await member(transaction, task.projectId, assigneeUid)
+      ensure(assigneeUid !== task.assigneeUid, 'INVALID_INPUT', '请选择另一位在组成员')
+      const prerequisites = await transactionPrerequisites(transaction, task.status === 'not_started' ? task.prerequisiteIds : [])
+      const updated = await patchTask(transaction, task, { assigneeUid })
+      await notifyReassignment(transaction, task, assigneeUid, project.revision)
+      return taskView(updated, prerequisites)
     })
   },
 
@@ -359,7 +377,8 @@ module.exports = {
       const _id = identifier(task._id, requestId)
       const existing = await getDoc(transaction, 'task_submissions', _id)
       if (existing) {
-        ensure(existing.summary === summary && existing.url === url, 'REQUEST_CONFLICT', '请求标识已用于其他成果内容')
+        ensure(existing.submittedBy === uid && existing.summary === summary && existing.url === url,
+          'REQUEST_CONFLICT', '请求标识已用于其他成果内容')
         return submissionView(existing)
       }
       ensure(['in_progress', 'changes_requested'].includes(task.status), 'TASK_LOCKED', '当前状态无法提交成果')

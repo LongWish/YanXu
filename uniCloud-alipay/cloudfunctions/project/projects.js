@@ -1,6 +1,7 @@
 const { randomBytes } = require('crypto')
 const {
-  all, command, db, ensure, getDoc, hash, identifier, inTransaction, member, page, projectWrite,
+  activeMemberStatus, all, command, db, ensure, getDoc, hash, identifier, inTransaction,
+  isActiveMember, member, page, projectWrite,
   requiredText, timestamp
 } = require('./db')
 
@@ -17,6 +18,45 @@ function projectView(project, role) {
   return { projectId: _id, name, goal, createdBy, startedAt, dueAt, role }
 }
 
+async function memberPage(filter, input, withDeparture = false) {
+  const result = await page('project_members', filter, input, [['joinedAt', 'asc']])
+  const uids = result.items.map(row => row.uid)
+  if (!uids.length) return result
+  const { data } = await db.collection('uni-id-users').where({ _id: command.in(uids) })
+    .field({ _id: true, nickname: true, avatar_file: true, avatar: true }).limit(uids.length).get()
+  const profiles = new Map(data.map(row => [row._id, row]))
+  return {
+    ...result,
+    items: result.items.map(({ uid, role, status = 'active', joinedAt, lastDeparture, rejoinAllowed }) => {
+      const profile = profiles.get(uid) || {}
+      return {
+        uid, role, status, joinedAt, nickname: profile.nickname || '组员',
+        avatar: profile.avatar_file || profile.avatar || null,
+        ...(withDeparture ? { lastDeparture, rejoinAllowed: rejoinAllowed === true } : {})
+      }
+    })
+  }
+}
+
+async function depart(projectId, actorUid, targetUid, status) {
+  return projectWrite(projectId, async transaction => {
+    if (status === 'removed') await member(transaction, projectId, actorUid, ['owner'])
+    const target = await member(transaction, projectId, targetUid)
+    ensure(target.role !== 'owner', 'OWNER_TRANSFER_REQUIRED', '组长请先转让项目')
+
+    // projectWrite fences assignments and approvals before checking outstanding work.
+    const unfinished = await all('tasks', { projectId, assigneeUid: targetUid, status: command.neq('approved') })
+    ensure(unfinished.length === 0, 'MEMBER_HAS_UNFINISHED_TASKS', '请先完成审核或交接未通过的任务', {
+      tasks: unfinished.map(({ _id, title, status }) => ({ taskId: _id, title, status }))
+    })
+    const lastDeparture = { status, at: Date.now(), by: actorUid, role: target.role }
+    await transaction.collection('project_members').doc(target._id).update({
+      status, lastDeparture, rejoinAllowed: false
+    })
+    return { projectId, uid: targetUid, status, lastDeparture }
+  })
+}
+
 module.exports = {
   async createProject(uid, input) {
     const createRequestId = requiredText(input.requestId, '请求标识', 128)
@@ -26,7 +66,9 @@ module.exports = {
     const project = { _id: projectId, ...fields, createdBy: uid, startedAt, createRequestId, revision: 0 }
     const existing = async () => {
       const row = await getDoc(db, 'projects', projectId)
-      return row && projectView(row, 'owner')
+      if (!row) return null
+      const relationship = await member(db, projectId, uid)
+      return projectView(row, relationship.role)
     }
     const previous = await existing()
     if (previous) return previous
@@ -35,7 +77,7 @@ module.exports = {
       await inTransaction(async transaction => {
         await transaction.collection('projects').add(project)
         await transaction.collection('project_members').add({
-          _id: identifier(projectId, uid), projectId, uid, role: 'owner', joinedAt: startedAt
+          _id: identifier(projectId, uid), projectId, uid, role: 'owner', status: 'active', joinedAt: startedAt
         })
       })
     } catch (error) {
@@ -47,7 +89,7 @@ module.exports = {
   },
 
   async listMyProjects(uid, input) {
-    const filter = { uid }
+    const filter = { uid, status: activeMemberStatus() }
     if (input.managedOnly === true) filter.role = command.in(['owner', 'admin'])
     const result = await page('project_members', filter, input, [['joinedAt', 'desc']])
     const items = await Promise.all(result.items.map(async row => {
@@ -84,19 +126,15 @@ module.exports = {
   async listMembers(uid, input) {
     const projectId = requiredText(input.projectId, '项目 ID', 128)
     await member(db, projectId, uid)
-    const result = await page('project_members', { projectId }, input, [['joinedAt', 'asc']])
-    const uids = result.items.map(row => row.uid)
-    if (!uids.length) return result
-    const { data } = await db.collection('uni-id-users').where({ _id: command.in(uids) })
-      .field({ _id: true, nickname: true, avatar_file: true, avatar: true }).limit(uids.length).get()
-    const profiles = new Map(data.map(row => [row._id, row]))
-    return {
-      ...result,
-      items: result.items.map(({ uid, role, joinedAt }) => {
-        const profile = profiles.get(uid) || {}
-        return { uid, role, joinedAt, nickname: profile.nickname || '组员', avatar: profile.avatar_file || profile.avatar || null }
-      })
-    }
+    const filter = { projectId }
+    if (input.includeFormer !== true) filter.status = activeMemberStatus()
+    return memberPage(filter, input)
+  },
+
+  async listMemberHistory(uid, input) {
+    const projectId = requiredText(input.projectId, '项目 ID', 128)
+    await member(db, projectId, uid, ['owner'])
+    return memberPage({ projectId, lastDeparture: command.exists(true) }, input, true)
   },
 
   async rotateInvite(uid, { projectId }) {
@@ -120,12 +158,20 @@ module.exports = {
         'INVITE_INVALID', '请向组长获取新的邀请码')
       const _id = identifier(invite._id, uid)
       const existing = await getDoc(transaction, 'project_members', _id)
+      if (isActiveMember(existing)) return { ...projectView(project, existing.role), alreadyMember: true }
+      const allowed = !existing || existing.status === 'left' ||
+        (existing.status === 'removed' && existing.rejoinAllowed === true)
+      ensure(allowed, 'REJOIN_BLOCKED', '请联系组长恢复入组资格')
       if (!existing) {
         await transaction.collection('project_members').add({
-          _id, projectId: invite._id, uid, role: 'member', joinedAt: Date.now()
+          _id, projectId: invite._id, uid, role: 'member', status: 'active', joinedAt: Date.now()
+        })
+      } else {
+        await transaction.collection('project_members').doc(_id).update({
+          role: 'member', status: 'active', rejoinAllowed: false
         })
       }
-      return { ...projectView(project, existing ? existing.role : 'member'), alreadyMember: Boolean(existing) }
+      return { ...projectView(project, 'member'), alreadyMember: false }
     })
   },
 
@@ -141,6 +187,45 @@ module.exports = {
         await transaction.collection('project_members').doc(target._id).update({ role })
       }
       return { projectId, uid: targetUid, role }
+    })
+  },
+
+  async transferProjectOwner(uid, input) {
+    const projectId = requiredText(input.projectId, '项目 ID', 128)
+    const targetUid = requiredText(input.uid, '接任成员 ID', 128)
+    return projectWrite(projectId, async transaction => {
+      const owner = await member(transaction, projectId, uid, ['owner'])
+      const successor = await member(transaction, projectId, targetUid, ['admin', 'member'])
+      const memberships = transaction.collection('project_members')
+      await memberships.doc(owner._id).update({ role: 'member' })
+      await memberships.doc(successor._id).update({ role: 'owner' })
+      return { projectId, ownerUid: targetUid, previousOwnerUid: uid }
+    })
+  },
+
+  async leaveProject(uid, input) {
+    const projectId = requiredText(input.projectId, '项目 ID', 128)
+    return depart(projectId, uid, uid, 'left')
+  },
+
+  async removeProjectMember(uid, input) {
+    const projectId = requiredText(input.projectId, '项目 ID', 128)
+    const targetUid = requiredText(input.uid, '成员 ID', 128)
+    return depart(projectId, uid, targetUid, 'removed')
+  },
+
+  async allowMemberRejoin(uid, input) {
+    const projectId = requiredText(input.projectId, '项目 ID', 128)
+    const targetUid = requiredText(input.uid, '成员 ID', 128)
+    return projectWrite(projectId, async transaction => {
+      await member(transaction, projectId, uid, ['owner'])
+      const id = identifier(projectId, targetUid)
+      const target = await getDoc(transaction, 'project_members', id)
+      ensure(target?.status === 'removed', 'MEMBER_NOT_REMOVED', '此账号没有被该项目移除')
+      if (target.rejoinAllowed !== true) {
+        await transaction.collection('project_members').doc(id).update({ rejoinAllowed: true })
+      }
+      return { projectId, uid: targetUid, status: 'removed', rejoinAllowed: true }
     })
   }
 }

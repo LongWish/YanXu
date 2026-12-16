@@ -7,6 +7,18 @@
     "projectId": {"bsonType":"string"},
     "uid": {"bsonType":"string"},
     "role": {"bsonType":"string","enum":["owner","admin","member"]},
-    "joinedAt": {"bsonType":"timestamp"}
+    "joinedAt": {"bsonType":"timestamp"},
+    "status": {"bsonType":"string","enum":["active","left","removed"]},
+    "rejoinAllowed": {"bsonType":"bool"},
+    "lastDeparture": {
+      "bsonType":"object",
+      "required":["status","at","by","role"],
+      "properties": {
+        "status": {"bsonType":"string","enum":["left","removed"]},
+        "at": {"bsonType":"timestamp"},
+        "by": {"bsonType":"string"},
+        "role": {"bsonType":"string","enum":["admin","member"]}
+      }
+    }
   }
 }

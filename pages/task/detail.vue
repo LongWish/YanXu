@@ -47,7 +47,7 @@
           </view>
           <template v-if="beforeStart">
             <text class="label">负责人</text>
-            <picker :range="members" range-key="nickname" @change="plan.assigneeUid = members[$event.detail.value].uid"><view class="select">{{ people[plan.assigneeUid] || '选择负责人' }}</view></picker>
+            <picker :range="activeMembers" range-key="nickname" @change="plan.assigneeUid = activeMembers[$event.detail.value].uid"><view class="select">{{ people[plan.assigneeUid] || '选择负责人' }}</view></picker>
             <text class="label">交付物</text><textarea class="field" v-model="plan.deliverable" maxlength="4000" />
             <text class="label">验收要求</text><textarea class="field" v-model="plan.acceptanceCriteria" maxlength="4000" />
             <text class="label">前置任务</text>
@@ -67,6 +67,7 @@
           <text class="meta">{{ people[item.submittedBy] || '项目成员' }} · {{ formatTime(item.submittedAt) }} · 当时截止 {{ formatTime(item.dueAtAtSubmission) }}</text>
           <text class="meta">{{ item.summary }}</text>
           <text v-if="item.reviewComment" class="meta">审核意见 {{ item.reviewComment }}</text>
+          <text v-if="item.reviewedBy" class="meta">审核人 {{ people[item.reviewedBy] || '项目成员' }} · {{ formatTime(item.reviewedAt) }}</text>
           <view class="actions">
             <!-- #ifdef H5 -->
             <a class="btn link" :href="safeUrl(item.url)" target="_blank" rel="noopener noreferrer" v-if="safeUrl(item.url)">打开成果</a>
@@ -105,7 +106,12 @@ export default {
     }
   },
   computed: {
-    people() { return Object.fromEntries(this.members.map(member => [member.uid, member.nickname])) },
+    activeMembers() { return this.members.filter(member => !member.status || member.status === 'active') },
+    people() {
+      return Object.fromEntries(this.members.map(member => [
+        member.uid, member.nickname + (['left', 'removed'].includes(member.status) ? '（已离组）' : '')
+      ]))
+    },
     tasksById() { return Object.fromEntries(this.projectTasks.map(task => [task.taskId, task])) },
     otherTasks() { return this.projectTasks.filter(task => task.taskId !== this.id) },
     mine() { return this.uid === this.task?.assigneeUid },
@@ -147,7 +153,7 @@ export default {
       const projectId = task.projectId
       const [project, members, projectTasks, submissions] = await Promise.all([
         callProject('getProject', { projectId }),
-        listAll('listMembers', { projectId }),
+        listAll('listMembers', { projectId, includeFormer: true }),
         listAll('listProjectTasks', { projectId }),
         listAll('listSubmissions', { taskId: this.id })
       ])

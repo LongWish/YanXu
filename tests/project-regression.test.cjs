@@ -4,6 +4,14 @@ const { createRequire } = require('node:module')
 const test = require('node:test')
 const { compileFunction } = require('node:vm')
 
+function matches(value, condition) {
+  if (condition?.or) return condition.or.some(option => matches(value, option))
+  if (condition?.in) return condition.in.includes(value)
+  if (condition && Object.hasOwn(condition, 'exists')) return (value !== undefined) === condition.exists
+  if (condition && Object.hasOwn(condition, 'neq')) return value !== condition.neq
+  return Array.isArray(value) ? value.includes(condition) : value === condition
+}
+
 function query(tables, name, filter) {
   let start = 0
   let size = Infinity
@@ -15,10 +23,8 @@ function query(tables, name, filter) {
     limit: count => { size = count; return chain },
     field: selection => { fields = Object.keys(selection); return chain },
     get: async () => {
-      const rows = Object.values(tables[name]).filter(row => Object.entries(filter).every(([key, value]) => {
-        if (value?.in) return value.in.includes(row[key])
-        return Array.isArray(row[key]) ? row[key].includes(value) : row[key] === value
-      }))
+      const rows = Object.values(tables[name]).filter(row =>
+        Object.entries(filter).every(([key, condition]) => matches(row[key], condition)))
       rows.sort((a, b) => {
         for (const [key, direction] of order) {
           if (a[key] !== b[key]) return (a[key] < b[key] ? -1 : 1) * (direction === 'asc' ? 1 : -1)
@@ -61,7 +67,10 @@ function source(tables, transactional) {
 }
 
 const db = {
-  command: { in: values => ({ in: values }) },
+  command: {
+    in: values => ({ in: values }), eq: value => value, exists: value => ({ exists: value }),
+    neq: value => ({ neq: value }), or: (...options) => ({ or: options })
+  },
   collection: name => source(live, false).collection(name),
   startTransaction: async () => {
     const original = live
@@ -82,7 +91,7 @@ const db = {
 
 global.uniCloud = { database: () => db }
 const projectPath = '../uniCloud-alipay/cloudfunctions/project/'
-const { identifier } = require(projectPath + 'db')
+const { hash, identifier } = require(projectPath + 'db')
 const tasks = require(projectPath + 'tasks')
 const entry = require.resolve(projectPath + 'index.obj.js')
 const entryRequire = createRequire(entry)
@@ -94,14 +103,21 @@ compileFunction(fs.readFileSync(entry, 'utf8'), ['require', 'module'], { filenam
 
 function seed() {
   live = {
-    projects: { p: { _id: 'p', name: '实验汇报', dueAt: 9000, revision: 0 } },
-    project_members: {}, tasks: {}, task_submissions: {}, notifications: {}
+    projects: { p: { _id: 'p', name: '实验汇报', dueAt: 9000, revision: 0, createdBy: 'one' } },
+    project_members: {}, tasks: {}, task_submissions: {}, notifications: {},
+    project_invites: { p: { _id: 'p', codeHash: hash('INVITE'), expiresAt: Date.now() + 60000 } },
+    'uni-id-users': { two: { _id: 'two', nickname: '小陈' } }
   }
   for (const [uid, role] of [['one', 'owner'], ['two', 'admin'], ['worker', 'member']]) {
-    live.project_members[identifier('p', uid)] = { role }
+    const _id = identifier('p', uid)
+    live.project_members[_id] = { _id, projectId: 'p', uid, role, joinedAt: 1 }
   }
   conflictCount = 0
   queryLog = []
+}
+
+function invoke(uid, method, input) {
+  return cloudObject.exports[method].call({ getUniIdToken: () => uid, getClientInfo: () => ({}) }, input)
 }
 
 function task(id, status, prerequisiteIds = [], dueAt = 1000) {
@@ -201,4 +217,98 @@ test('the client discards old pages and starts again on a revision mismatch', as
   })
   assert.deepEqual(await listAll('listProjectTasks', { projectId: 'p' }), ['first', 'second'])
   assert.deepEqual(requests, [[0, undefined], [50, 1], [0, undefined], [50, 2]])
+})
+
+test('transfer atomically changes the owner and revokes the previous owner privileges', async () => {
+  seed()
+  assert.equal((await invoke('one', 'leaveProject', { projectId: 'p' })).errCode, 'OWNER_TRANSFER_REQUIRED')
+  assert.equal((await invoke('two', 'transferProjectOwner', { projectId: 'p', uid: 'worker' })).errCode, 'FORBIDDEN')
+  assert.equal((await invoke('one', 'transferProjectOwner', { projectId: 'p', uid: 'two' })).errCode, 0)
+  assert.deepEqual(Object.values(live.project_members).filter(row => row.role === 'owner').map(row => row.uid), ['two'])
+  assert.equal((await invoke('one', 'getProject', { projectId: 'p' })).data.role, 'member')
+  assert.equal((await invoke('one', 'setMemberRole', { projectId: 'p', uid: 'worker', role: 'admin' })).errCode, 'FORBIDDEN')
+  assert.equal(live.projects.p.createdBy, 'one')
+})
+
+test('an assigned task must be handed off or approved before its assignee leaves', async () => {
+  seed()
+  task('T', 'pending_review')
+  live.tasks.T.currentSubmissionId = 'T-v1'
+  live.task_submissions['T-v1'] = {
+    _id: 'T-v1', taskId: 'T', submittedBy: 'worker', reviewStatus: 'pending', versionNo: 1
+  }
+  const handoff = { taskId: 'T', assigneeUid: 'two', version: 1 }
+  const blocked = await invoke('worker', 'leaveProject', { projectId: 'p' })
+  assert.equal(blocked.errCode, 'MEMBER_HAS_UNFINISHED_TASKS')
+  assert.deepEqual(blocked.data.tasks, [{ taskId: 'T', title: 'T', status: 'pending_review' }])
+  assert.equal((await invoke('one', 'handoffTask', handoff)).errCode, 'TASK_LOCKED')
+  assert.equal((await invoke('one', 'reviewSubmission', {
+    taskId: 'T', submissionId: 'T-v1', decision: 'return', comment: '补充数据'
+  })).errCode, 0)
+  assert.equal((await invoke('one', 'handoffTask', handoff)).errCode, 'VERSION_CONFLICT')
+  assert.equal((await invoke('two', 'handoffTask', { ...handoff, version: 2 })).errCode, 'FORBIDDEN')
+  const changed = await invoke('one', 'handoffTask', { ...handoff, version: 2 })
+  assert.equal(changed.data.assigneeUid, 'two')
+  assert.equal(changed.data.status, 'changes_requested')
+  assert.equal((await invoke('worker', 'leaveProject', { projectId: 'p' })).errCode, 0)
+  assert.equal((await invoke('two', 'listSubmissions', { taskId: 'T' })).data.items[0].submittedBy, 'worker')
+  assert.equal((await invoke('worker', 'getTask', { taskId: 'T' })).errCode, 'FORBIDDEN')
+})
+
+test('removal retains history and blocks the old invitation until the owner allows rejoining', async () => {
+  seed()
+  const projectId = 'p'
+  const target = { projectId, uid: 'two' }
+  const code = 'invite'
+  assert.equal((await invoke('worker', 'removeProjectMember', target)).errCode, 'FORBIDDEN')
+  const removed = await invoke('one', 'removeProjectMember', target)
+  assert.equal(removed.data.status, 'removed')
+  assert.equal(removed.data.lastDeparture.by, 'one')
+  assert.equal(removed.data.lastDeparture.role, 'admin')
+  assert.equal((await invoke('two', 'listMyProjects', {})).data.items.length, 0)
+  assert.equal((await invoke('two', 'joinProject', { code })).errCode, 'REJOIN_BLOCKED')
+  assert.equal((await invoke('worker', 'listMemberHistory', { projectId })).errCode, 'FORBIDDEN')
+  const active = await invoke('worker', 'listMembers', { projectId })
+  assert.deepEqual(active.data.items.map(row => row.uid).sort(), ['one', 'worker'])
+  const all = await invoke('worker', 'listMembers', { projectId, includeFormer: true })
+  const former = all.data.items.find(row => row.uid === 'two')
+  assert.equal(former.nickname, '小陈')
+  assert.equal(former.status, 'removed')
+  assert.equal(former.lastDeparture, undefined)
+  assert.equal((await invoke('one', 'allowMemberRejoin', target)).errCode, 0)
+  assert.equal((await invoke('two', 'getProject', { projectId })).errCode, 'FORBIDDEN')
+  assert.equal((await invoke('two', 'joinProject', { code })).data.role, 'member')
+  const history = await invoke('one', 'listMemberHistory', { projectId })
+  assert.deepEqual(history.data.items.map(row => [row.uid, row.status, row.lastDeparture.status]), [['two', 'active', 'removed']])
+  assert.equal((await invoke('two', 'leaveProject', { projectId })).data.lastDeparture.by, 'two')
+  assert.equal((await invoke('two', 'joinProject', { code })).data.role, 'member')
+  assert.equal(Object.keys(live.project_members).length, 3)
+})
+
+test('leaving and concurrent assignment cannot leave a task assigned to a former member', async () => {
+  const create = { projectId: 'p', requestId: 'one-attempt', title: '作图', assigneeUid: 'worker',
+    dueAt: 1200, deliverable: '结果图', acceptanceCriteria: '标注单位' }
+  for (const first of ['leaveProject', 'createTask']) {
+    seed()
+    const actions = {
+      leaveProject: () => invoke('worker', 'leaveProject', { projectId: 'p' }),
+      createTask: () => invoke('one', 'createTask', create)
+    }
+    const second = first === 'leaveProject' ? 'createTask' : 'leaveProject'
+    const results = await Promise.all([actions[first](), actions[second]()])
+    const codes = results.map(result => result.errCode)
+    const left = live.project_members[identifier('p', 'worker')].status === 'left'
+    assert.equal(Object.keys(live.tasks).length, left ? 0 : 1)
+    assert.ok(codes.includes(0))
+    assert.ok(codes.includes(left ? 'FORBIDDEN' : 'MEMBER_HAS_UNFINISHED_TASKS'))
+  }
+})
+
+test('former members cannot read or mark old project notifications', async () => {
+  seed()
+  live.notifications.n = { _id: 'n', projectId: 'p', taskId: 'T', recipientUid: 'worker' }
+  await invoke('worker', 'leaveProject', { projectId: 'p' })
+  assert.deepEqual((await invoke('worker', 'listMyNotifications', {})).data.items, [])
+  assert.equal((await invoke('worker', 'markRead', { notificationId: 'n' })).errCode, 'FORBIDDEN')
+  assert.ok(live.notifications.n)
 })
