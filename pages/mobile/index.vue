@@ -57,6 +57,7 @@
       <view class="stack">
         <button v-for="message in messages" :key="message.notificationId" class="entry" :disabled="loading" @click="openMessage(message)">
           <view class="row"><text class="entry-title">{{ messageLabels[message.type] || '任务动态' }}</text><text v-if="!message.readAt" class="pill">未读</text></view>
+          <text v-if="message.projectName || message.taskTitle" class="meta">{{ [message.projectName, message.taskTitle].filter(Boolean).join(' · ') }}</text>
           <text class="meta">{{ formatTime(message.createdAt) }}</text>
         </button>
       </view>

@@ -6,6 +6,7 @@
     "_id": {"bsonType":"string"},
     "projectId": {"bsonType":"string"},
     "title": {"bsonType":"string"},
+    "createFingerprint": {"bsonType":"string"},
     "assigneeUid": {"bsonType":"string"},
     "dueAt": {"bsonType":"timestamp"},
     "deliverable": {"bsonType":"string"},

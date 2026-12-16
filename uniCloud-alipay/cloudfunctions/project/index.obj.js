@@ -7,10 +7,29 @@ function notificationView({ _id, eventKey, recipientUid, ...message }) {
   return { ...message, notificationId: _id, readAt: message.readAt ?? null }
 }
 
+async function namesById(collection, ids, field) {
+  if (!ids.length) return new Map()
+  const keys = [...new Set(ids)]
+  const { data } = await db.collection(collection).where({ _id: command.in(keys) })
+    .field({ _id: true, [field]: true }).limit(keys.length).get()
+  return new Map(data.map(row => [row._id, row[field]]))
+}
+
 const notifications = {
   async listMyNotifications(uid, input) {
     const result = await page('notifications', { recipientUid: uid }, input, [['createdAt', 'desc']])
-    return { ...result, items: result.items.map(notificationView) }
+    const [projects, tasks] = await Promise.all([
+      namesById('projects', result.items.map(row => row.projectId), 'name'),
+      namesById('tasks', result.items.map(row => row.taskId), 'title')
+    ])
+    return {
+      ...result,
+      items: result.items.map(row => ({
+        ...notificationView(row),
+        projectName: projects.get(row.projectId) ?? null,
+        taskTitle: tasks.get(row.taskId) ?? null
+      }))
+    }
   },
 
   async markRead(uid, input) {

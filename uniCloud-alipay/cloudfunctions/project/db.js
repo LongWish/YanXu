@@ -68,19 +68,37 @@ async function member(source, projectId, uid, roles) {
   return row
 }
 
+async function inTransaction(operation) {
+  for (let attempt = 1; ; attempt++) {
+    const transaction = await db.startTransaction()
+    try {
+      const value = await operation(transaction)
+      await transaction.commit()
+      return value
+    } catch (error) {
+      try { await transaction.rollback() } catch (_) { /* Preserve the original failure. */ }
+      const conflict = [error.code, error.errCode].some(code => String(code) === '112') ||
+        [error.code, error.errCode, error.message, error.errMsg]
+          .some(value => /\bWriteConflict\b/i.test(String(value)))
+      if (!conflict) throw error
+      ensure(attempt < 3, 'WRITE_CONFLICT', '有其他成员正在更新项目，请稍后重试')
+      await new Promise(resolve => setTimeout(resolve, attempt * 30))
+    }
+  }
+}
+
 // All project writes share one transactional revision, including task and role changes.
 async function projectWrite(projectId, operation) {
-  const result = await db.runTransaction(async transaction => {
+  return inTransaction(async transaction => {
     const project = await getDoc(transaction, 'projects', projectId)
     ensure(project, 'NOT_FOUND', '项目不存在')
     const revision = project.revision + 1
     await transaction.collection('projects').doc(projectId).update({ revision })
-    return { value: await operation(transaction, { ...project, revision }) }
+    return operation(transaction, { ...project, revision })
   })
-  return result.value
 }
 
 module.exports = {
   BusinessError, all, command, db, ensure, getDoc, hash, identifier,
-  member, page, projectWrite, requiredText, timestamp
+  inTransaction, member, page, projectWrite, requiredText, timestamp
 }

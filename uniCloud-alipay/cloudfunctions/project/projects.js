@@ -1,6 +1,6 @@
 const { randomBytes } = require('crypto')
 const {
-  all, command, db, ensure, getDoc, hash, identifier, member, page, projectWrite,
+  all, command, db, ensure, getDoc, hash, identifier, inTransaction, member, page, projectWrite,
   requiredText, timestamp
 } = require('./db')
 
@@ -32,7 +32,7 @@ module.exports = {
     if (previous) return previous
     ensure(fields.dueAt > startedAt, 'INVALID_INPUT', '项目截止时间必须晚于创建时间')
     try {
-      await db.runTransaction(async transaction => {
+      await inTransaction(async transaction => {
         await transaction.collection('projects').add(project)
         await transaction.collection('project_members').add({
           _id: identifier(projectId, uid), projectId, uid, role: 'owner', joinedAt: startedAt

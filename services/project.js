@@ -22,14 +22,24 @@ export async function callProject(method, input = {}) {
 }
 
 export async function listAll(method, input = {}) {
-  const items = []
-  let offset = 0
-  do {
-    const page = await callProject(method, { ...input, offset, limit: 50 })
-    items.push(...page.items)
-    offset = page.nextOffset
-  } while (offset !== null)
-  return items
+  for (let attempt = 1; ; attempt++) {
+    const items = []
+    let offset = 0
+    let revision
+    try {
+      do {
+        const query = { ...input, offset, limit: 50 }
+        if (revision !== undefined) query.revision = revision
+        const page = await callProject(method, query)
+        revision = page.revision
+        items.push(...page.items)
+        offset = page.nextOffset
+      } while (offset !== null)
+      return items
+    } catch (error) {
+      if (method !== 'listProjectTasks' || error.code !== 'TASK_LIST_CHANGED' || attempt >= 3) throw error
+    }
+  }
 }
 
 export const statusLabels = {

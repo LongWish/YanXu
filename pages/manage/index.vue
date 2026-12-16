@@ -114,7 +114,7 @@ export default {
   data() {
     return {
       projects: [], project: null, members: [], tasks: [], reviews: [], progress: null, invite: null,
-      form: null, createAttempt: null, taskForm: null, busy: false, error: '', statusLabels, roleLabels
+      form: null, createAttempt: null, taskForm: null, taskCreateAttempt: null, busy: false, error: '', statusLabels, roleLabels
     }
   },
   computed: {
@@ -148,11 +148,17 @@ export default {
       return this.run(async () => {
         this.form = null
         this.taskForm = null
+        this.taskCreateAttempt = null
         await this.readProject(projectId)
       })
     },
     async readProject(projectId) {
-      if (this.project?.projectId !== projectId) { this.invite = null; this.taskForm = null; this.project = null }
+      if (this.project?.projectId !== projectId) {
+        this.invite = null
+        this.taskForm = null
+        this.taskCreateAttempt = null
+        this.project = null
+      }
       const project = await callProject('getProject', { projectId })
       if (!['owner', 'admin'].includes(project.role)) {
         this.project = null
@@ -199,12 +205,17 @@ export default {
     },
     totalFor(uid) { return Object.values(this.assignees[uid]?.counts || {}).reduce((sum, count) => sum + count, 0) },
     editTask() {
+      this.taskCreateAttempt = null
       this.taskForm = this.taskForm ? null : { title: '', assigneeUid: '', deliverable: '', acceptanceCriteria: '', prerequisiteIds: [], ...dateParts(this.project.dueAt) }
     },
     saveTask() {
       return this.run(async () => {
         const { date, time, ...fields } = this.taskForm
-        await callProject('createTask', { projectId: this.project.projectId, ...fields, dueAt: deadline({ date, time }) })
+        const input = { projectId: this.project.projectId, ...fields, dueAt: deadline({ date, time }) }
+        const signature = JSON.stringify({ ...input, prerequisiteIds: [...input.prerequisiteIds].sort() })
+        if (this.taskCreateAttempt?.signature !== signature) this.taskCreateAttempt = { signature, id: requestId() }
+        await callProject('createTask', { ...input, requestId: this.taskCreateAttempt.id })
+        this.taskCreateAttempt = null
         this.taskForm = null
         await this.readProject(this.project.projectId)
       })
