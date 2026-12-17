@@ -87,7 +87,7 @@ export default {
       views: [{ id: 'todo', label: '待办' }, { id: 'today', label: '今日到期' }, { id: 'overdue', label: '逾期' }, { id: 'pending_review', label: '待审核' }],
       query: { view: 'todo', date: '', projectId: '' }, tasks: [], projectList: [], messages: [], projectDetail: null,
       statusLabels, roleLabels, error: '', loading: false, code: '',
-      messageLabels: { task_assigned: '有新任务分配给你', task_reassigned: '任务负责人已变更', deadline_changed: '任务截止时间已变更', dependencies_changed: '任务依赖已变更', task_unlocked: '前置条件已满足，请查看任务安排', submission_approved: '成果审核通过', submission_returned: '成果退回修改' }
+      messageLabels: { task_assigned: '有新任务分配给你', task_reassigned: '任务负责人已变更', deadline_changed: '任务截止时间已变更', dependencies_changed: '任务依赖已变更', task_unlocked: '前置任务已通过，可以开始', submission_approved: '成果审核通过', submission_returned: '成果退回修改' }
     }
   },
   computed: {

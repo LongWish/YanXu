@@ -164,7 +164,7 @@ export default {
     names() { return Object.fromEntries(this.members.map(member => [member.uid, member.nickname])) },
     taskNames() { return Object.fromEntries(this.tasks.map(task => [task.taskId, task.title])) },
     selectedTask() { return this.tasks.find(task => task.taskId === this.selectedTaskId) },
-    canEditDependencies() { return ['ready', 'waiting', 'scheduled'].includes(this.selectedTask?.status) },
+    canEditDependencies() { return ['ready', 'waiting'].includes(this.selectedTask?.status) },
     dependencyCandidates() { return this.tasks.filter(task => task.taskId !== this.selectedTaskId) },
     networkTasks() {
       return this.dependencyDraft
