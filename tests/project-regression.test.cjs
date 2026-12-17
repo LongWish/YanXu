@@ -371,6 +371,91 @@ test('demoting a named reviewer restores default review without reopening self-r
   assert.equal((await tasks.reviewSubmission('worker', approval)).status, 'approved')
 })
 
+test('a reviewer list is validated and creation retries ignore list order', async () => {
+  seed()
+  const input = {
+    projectId: 'p', requestId: 'reviewer-list', title: '整理资料', assigneeUid: 'worker',
+    dueAt: 1200, deliverable: '资料', acceptanceCriteria: '列清来源'
+  }
+  for (const reviewerUids of [null, 'two', ['two', ' two '], ['one', 'worker']]) {
+    assert.equal((await invoke('one', 'createTask', { ...input, reviewerUids })).errCode, 'INVALID_INPUT')
+  }
+  assert.equal((await invoke('one', 'createTask', { ...input, reviewerUids: ['two'], reviewerUid: 'two' })).errCode, 'INVALID_INPUT')
+  assert.equal((await invoke('one', 'createTask', { ...input, reviewerUids: ['one', 'other-project-member'] })).errCode, 'FORBIDDEN')
+  const created = await tasks.createTask('one', { ...input, reviewerUids: ['two', 'one'] })
+  assert.deepEqual(created.reviewerUids, ['one', 'two'])
+  const replay = await tasks.createTask('one', { ...input, reviewerUids: ['one', 'two'] })
+  assert.equal(replay.taskId, created.taskId)
+  assert.equal((await invoke('one', 'createTask', { ...input, reviewerUids: ['two'] })).errCode, 'REQUEST_CONFLICT')
+  assert.equal((await invoke('one', 'updateTaskPlan', {
+    taskId: created.taskId, version: created.version, changes: { assigneeUid: 'two' }
+  })).errCode, 'INVALID_INPUT')
+  const assigned = await tasks.updateTaskPlan('one', {
+    taskId: created.taskId, version: created.version, changes: { assigneeUid: 'two', reviewerUids: ['one'] }
+  })
+  assert.deepEqual(assigned.reviewerUids, ['one'])
+  assert.equal(assigned.assigneeUid, 'two')
+})
+
+test('legacy reviewer data and create retries still work after explicitly clearing the list', async () => {
+  seed()
+  const fields = { title: '旧任务', deliverable: '结果', acceptanceCriteria: '核对' }
+  const input = { projectId: 'p', requestId: 'legacy', ...fields, assigneeUid: 'worker', dueAt: 1200, reviewerUid: 'two' }
+  const taskId = identifier('createTask', 'p', 'one', input.requestId)
+  task(taskId, 'not_started', [], 1200)
+  Object.assign(live.tasks[taskId], fields, {
+    reviewerUid: 'two',
+    createFingerprint: hash(JSON.stringify([{ ...fields, reviewerUid: 'two' }, 'worker', 1200, []]))
+  })
+  assert.deepEqual((await tasks.createTask('one', input)).reviewerUids, ['two'])
+  await tasks.startTask('worker', { taskId })
+  const { submissionId } = await tasks.submitTask('worker', {
+    taskId, requestId: 'result', summary: '结果', url: 'https://example.com/result'
+  })
+  const before = await tasks.getTask('one', { taskId })
+  assert.deepEqual(before.effectiveReviewerUids, ['two'])
+  assert.equal(before.canReview, false)
+  const changed = await tasks.updateTaskPlan('one', { taskId, version: before.version, changes: { reviewerUids: [] } })
+  assert.deepEqual(changed.reviewerUids, [])
+  assert.equal(changed.reviewerUid, null)
+  assert.deepEqual((await tasks.createTask('one', input)).reviewerUids, [])
+  const after = await tasks.getTask('one', { taskId })
+  assert.deepEqual(after.effectiveReviewerUids, [])
+  assert.equal(after.canReview, true)
+  assert.equal((await tasks.reviewSubmission('one', { taskId, submissionId, decision: 'approve' })).status, 'approved')
+})
+
+test('an active reviewer remains assigned after another loses access and only one review wins', async () => {
+  seed()
+  task('A', 'in_progress')
+  live.tasks.A.reviewerUids = ['one', 'two']
+  const extra = identifier('p', 'extra')
+  live.project_members[extra] = { _id: extra, uid: 'extra', projectId: 'p', role: 'admin' }
+  const { submissionId } = await tasks.submitTask('worker', {
+    taskId: 'A', requestId: 'result', summary: '结果', url: 'https://example.com/result'
+  })
+  const target = { taskId: 'A', submissionId }
+  assert.deepEqual((await tasks.getTask('two', { taskId: 'A' })).effectiveReviewerUids, ['one', 'two'])
+  assert.equal((await invoke('one', 'setMemberRole', { projectId: 'p', uid: 'two', role: 'member' })).errCode, 0)
+  const blocked = await invoke('extra', 'reviewSubmission', { ...target, decision: 'approve' })
+  assert.equal(blocked.errCode, 'FORBIDDEN')
+  assert.deepEqual(blocked.data.reviewerUids, ['one'])
+  assert.equal((await tasks.getTask('one', { taskId: 'A' })).canReview, true)
+  await tasks.updateTaskPlan('one', {
+    taskId: 'A', version: live.tasks.A.version, changes: { reviewerUids: ['one', 'extra'] }
+  })
+  assert.equal((await tasks.listPendingReviews('extra', { projectId: 'p' })).items[0].canReview, true)
+  const results = await Promise.all([
+    invoke('one', 'reviewSubmission', { ...target, decision: 'approve' }),
+    invoke('extra', 'reviewSubmission', { ...target, decision: 'return', comment: '补图' })
+  ])
+  assert.deepEqual(results.map(result => result.errCode).sort(), [0, 'REVIEW_CONFLICT'])
+  assert.ok(conflictCount > 0)
+  const outcome = results.find(result => result.errCode === 0).data
+  assert.equal(live.task_submissions[submissionId].reviewedBy, outcome.submission.reviewedBy)
+  assert.equal(live.tasks.A.status, outcome.status)
+})
+
 test('task pages query only one page and load its prerequisite status across the page boundary', async () => {
   seed()
   task('A', 'not_started', ['Z'], 1000)

@@ -9,6 +9,7 @@
     "createFingerprint": {"bsonType":"string"},
     "assigneeUid": {"bsonType":["string","null"]},
     "reviewerUid": {"bsonType":["string","null"]},
+    "reviewerUids": {"bsonType":"array","items":{"bsonType":"string"}},
     "dueAt": {"bsonType":["timestamp","null"]},
     "plannedStartAt": {"bsonType":["timestamp","null"]},
     "deliverable": {"bsonType":"string"},

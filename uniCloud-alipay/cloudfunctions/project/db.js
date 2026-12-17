@@ -21,6 +21,13 @@ function requiredText(value, field, maxLength) {
   return value.trim()
 }
 
+function idList(value, field) {
+  ensure(Array.isArray(value), 'INVALID_INPUT', field + '需为 ID 列表')
+  const ids = value.map(id => requiredText(id, field + ' ID', 128))
+  ensure(new Set(ids).size === ids.length, 'INVALID_INPUT', field + '不能重复')
+  return ids
+}
+
 function timestamp(value, field = '截止时间') {
   ensure(Number.isSafeInteger(value) && value > 0 && value <= 8640000000000000,
     'INVALID_INPUT', field + '需为毫秒时间戳')
@@ -107,6 +114,6 @@ async function projectWrite(projectId, operation) {
 }
 
 module.exports = {
-  BusinessError, activeMemberStatus, all, command, db, ensure, getDoc, hash, identifier,
+  BusinessError, activeMemberStatus, all, command, db, ensure, getDoc, hash, identifier, idList,
   inTransaction, isActiveMember, member, page, projectWrite, requiredText, timestamp
 }
