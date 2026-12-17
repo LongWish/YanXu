@@ -44,7 +44,7 @@ export async function listAll(method, input = {}) {
 
 export const statusLabels = {
   ready: '可开始', waiting: '等待前置', scheduled: '未到开始时间', in_progress: '进行中',
-  changes_requested: '待修改', pending_review: '待审核', approved: '已通过', recheck: '待复核'
+  changes_requested: '待修改', pending_review: '待审核', approved: '已通过'
 }
 
 export const roleLabels = { owner: '组长', admin: '管理员', member: '成员' }

@@ -39,11 +39,6 @@
             <view class="row"><text class="section">{{ project.name }}</text><text class="pill">{{ roleLabels[project.role] }}</text></view>
             <text class="meta">{{ project.goal }}</text>
             <text class="meta">总截止 {{ formatTime(project.dueAt) }}</text>
-            <text class="label">复核策略</text>
-            <picker v-if="project.role === 'owner'" :disabled="busy" :range="recheckPolicies" range-key="label" :value="policyIndex" @change="setPolicy($event.detail.value)">
-              <view class="select">{{ recheckPolicies[policyIndex].label }}</view>
-            </picker>
-            <text class="meta" v-else>{{ recheckPolicies[policyIndex].label }}</text>
             <view v-if="project.role === 'owner'" class="actions">
               <button class="btn" :disabled="busy" @click="editProject(project)">编辑项目</button>
               <button class="btn" :disabled="busy" @click="newInvite">生成新邀请码</button>
@@ -135,11 +130,11 @@
           </view>
 
           <view class="panel">
-            <text class="section">待审与复核 · {{ reviews.length }}</text>
+            <text class="section">待审核 · {{ reviews.length }}</text>
             <text v-if="!reviews.length" class="meta">暂无待审成果</text>
             <view class="stack">
               <button v-for="task in reviews" :key="task.taskId" class="entry" @click="openTask(task.taskId)">
-                <text class="entry-title">{{ task.title }} · 第 {{ task.submission.versionNo }} 版 · {{ statusLabels[task.status] }}</text>
+                <text class="entry-title">{{ task.title }} · 第 {{ task.submission.versionNo }} 版</text>
                 <text class="meta">{{ names[task.submission.submittedBy] || '项目成员' }} · {{ formatTime(task.submission.submittedAt) }}</text>
               </button>
             </view>
@@ -156,23 +151,16 @@ import { callProject, listAll, statusLabels, roleLabels, dateParts, formatTime, 
 import TaskNetwork from '@/components/task-network/task-network.vue'
 import { formatDependencyError, withPrerequisites } from '@/services/task-network.mjs'
 
-const recheckPolicies = [
-  { id: 'preserve', label: '一级 · 保留通过' },
-  { id: 'automatic', label: '二级 · 自动复核' },
-  { id: 'owner_confirmation', label: '三级 · 组长确认' }
-]
-
 export default {
   components: { TaskNetwork },
   data() {
     return {
-      projects: [], project: null, members: [], tasks: [], reviews: [], progress: null, invite: null, recheckPolicies,
+      projects: [], project: null, members: [], tasks: [], reviews: [], progress: null, invite: null,
       taskView: 'network', selectedTaskId: '', dependencyDraft: null, dependencyError: '',
       form: null, createAttempt: null, taskForm: null, taskCreateAttempt: null, busy: false, error: '', statusLabels, roleLabels
     }
   },
   computed: {
-    policyIndex() { return Math.max(0, recheckPolicies.findIndex(policy => policy.id === this.project?.recheckPolicy)) },
     names() { return Object.fromEntries(this.members.map(member => [member.uid, member.nickname])) },
     taskNames() { return Object.fromEntries(this.tasks.map(task => [task.taskId, task.title])) },
     selectedTask() { return this.tasks.find(task => task.taskId === this.selectedTaskId) },
@@ -189,14 +177,6 @@ export default {
   onPullDownRefresh() { this.load().finally(() => uni.stopPullDownRefresh()) },
   methods: {
     formatTime,
-    setPolicy(index) {
-      const recheckPolicy = recheckPolicies[index].id
-      if (recheckPolicy === (this.project.recheckPolicy ?? 'preserve')) return
-      return this.run(async () => {
-        this.project = await callProject('setRecheckPolicy', { projectId: this.project.projectId, recheckPolicy })
-        uni.showToast({ title: '复核策略已保存', icon: 'success' })
-      })
-    },
     selectNetworkTask(taskId) {
       if (!this.dependencyDraft && !this.busy) this.selectedTaskId = taskId
     },
