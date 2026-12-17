@@ -13,6 +13,8 @@
           <view class="metric-card"><text class="meta">负责人</text><text class="entry-title">{{ people[task.assigneeUid] || '项目成员' }}</text></view>
           <view class="metric-card"><text class="meta">截止时间</text><text class="entry-title">{{ formatTime(task.dueAt) }}</text></view>
         </view>
+        <text v-if="task.plannedStartAt" class="meta">计划开始 {{ formatTime(task.plannedStartAt) }}</text>
+        <text v-if="task.recheck?.reason" class="notice">复核原因：{{ task.recheck.reason }}</text>
         <text class="label">交付物</text><text class="meta">{{ task.deliverable }}</text>
         <text class="label">验收要求</text><text class="meta">{{ task.acceptanceCriteria }}</text>
         <template v-if="task.prerequisiteIds.length">
@@ -67,6 +69,9 @@
           <text class="meta">{{ people[item.submittedBy] || '项目成员' }} · {{ formatTime(item.submittedAt) }} · 当时截止 {{ formatTime(item.dueAtAtSubmission) }}</text>
           <text class="meta">{{ item.summary }}</text>
           <text v-if="item.reviewComment" class="meta">审核意见 {{ item.reviewComment }}</text>
+          <view v-for="(entry, index) in item.reviewHistory || []" :key="index" class="meta">
+            {{ formatTime(entry.at || entry.reviewedAt) }} {{ entry.reason || entry.comment || entry.reviewComment || '成果处理记录' }}
+          </view>
           <text v-if="item.reviewedBy" class="meta">审核人 {{ people[item.reviewedBy] || '项目成员' }} · {{ formatTime(item.reviewedAt) }}</text>
           <view class="actions">
             <!-- #ifdef H5 -->
@@ -77,16 +82,19 @@
             <!-- #endif -->
             <button class="btn" @click="copy(item.url)">复制成果链接</button>
           </view>
+          <view v-if="activeSubmission?.submissionId === item.submissionId && item.submittedBy === uid && item.reviewStatus === 'pending'" class="actions">
+            <button class="btn" :disabled="busy" @click="withdraw(item)">撤回当前提交</button>
+          </view>
           <template v-if="activeSubmission?.submissionId === item.submissionId && manager">
-            <template v-if="item.submittedBy !== uid">
+            <template v-if="task.canReview ?? (item.submittedBy !== uid && task.status === 'pending_review')">
               <text class="label">审核意见（退回时必填）</text>
               <textarea class="field" v-model="comment" maxlength="4000" placeholder="填写审核意见" />
               <view class="actions">
-                <button class="btn primary" :disabled="busy" @click="review('approve')">审核通过</button>
+                <button class="btn primary" :disabled="busy" @click="review('approve')">{{ task.status === 'recheck' ? '复核通过 · 沿用原成果' : '审核通过' }}</button>
                 <button class="btn" :disabled="busy || !comment.trim()" @click="review('return')">退回修改</button>
               </view>
             </template>
-            <text v-else class="meta">本人提交的成果由其他管理员审核</text>
+            <text v-else class="meta">{{ item.submittedBy === uid ? '本人提交需回避审核' : '当前尚不可由你审核，请确认审核名单及前置任务。' }}</text>
           </template>
         </view>
       </view>
@@ -101,7 +109,7 @@ export default {
   data() {
     return {
       id: '', requestedVersion: '', uid: '', project: null, task: null, members: [], projectTasks: [], submissions: [],
-      statusLabels, reviewLabels: { pending: '待审核', approved: '已通过', returned: '已退回' },
+      statusLabels, reviewLabels: { pending: '待审核', approved: '已通过', returned: '已退回', withdrawn: '已撤回' },
       busy: false, error: '', progressNote: '', summary: '', url: '', comment: '', submitAttempt: null, editing: false, plan: null
     }
   },
@@ -117,14 +125,14 @@ export default {
     mine() { return this.uid === this.task?.assigneeUid },
     manager() { return ['owner', 'admin'].includes(this.project?.role) },
     canSubmit() { return this.mine && ['in_progress', 'changes_requested'].includes(this.task?.status) },
-    beforeStart() { return ['ready', 'waiting'].includes(this.task?.status) },
+    beforeStart() { return ['ready', 'waiting', 'scheduled'].includes(this.task?.status) },
     canEdit() { return this.manager && (this.beforeStart || ['in_progress', 'changes_requested'].includes(this.task?.status)) },
     latestReturn() {
       if (this.task?.status !== 'changes_requested') return null
       return this.submissions.reduce((latest, item) =>
         item.reviewStatus === 'returned' && (!latest || item.versionNo > latest.versionNo) ? item : latest, null)
     },
-    activeSubmission() { return this.task?.status === 'pending_review' ? this.submissions.find(item => item.submissionId === this.task.currentSubmissionId) : null },
+    activeSubmission() { return ['pending_review', 'recheck'].includes(this.task?.status) ? this.submissions.find(item => item.submissionId === this.task.currentSubmissionId) : null },
     orderedSubmissions() {
       if (!this.requestedVersion) return this.submissions
       return [...this.submissions].sort((left, right) => Number(right.submissionId === this.requestedVersion) - Number(left.submissionId === this.requestedVersion))
@@ -169,7 +177,7 @@ export default {
         try {
           await callProject(method, { taskId: this.id, ...fields })
         } catch (error) {
-          if (['VERSION_CONFLICT', 'REVIEW_CONFLICT', 'PREREQUISITES_PENDING', 'TASK_LOCKED'].includes(error.code)) {
+          if (['VERSION_CONFLICT', 'REVIEW_CONFLICT', 'PREREQUISITES_PENDING', 'START_TIME_PENDING', 'TASK_LOCKED'].includes(error.code)) {
             try { await this.read() } catch (_) { /* Keep the operation error visible. */ }
           }
           throw error
@@ -191,7 +199,14 @@ export default {
     },
     review(decision) {
       if (!this.activeSubmission) return
-      return this.mutate('reviewSubmission', { submissionId: this.activeSubmission.submissionId, decision, comment: this.comment.trim() }, () => { this.comment = '' })
+      return this.mutate('reviewSubmission', {
+        submissionId: this.activeSubmission.submissionId, decision, comment: this.comment.trim(), version: this.task.version
+      }, () => { this.comment = '' })
+    },
+    withdraw(item) {
+      uni.showModal({ title: '撤回成果', content: '本版保留在成果历史中。', success: ({ confirm }) => {
+        if (confirm) this.mutate('withdrawSubmission', { submissionId: item.submissionId, version: this.task.version })
+      } })
     },
     edit() { this.plan = { ...this.task, ...dateParts(this.task.dueAt), prerequisiteIds: [...this.task.prerequisiteIds] }; this.editing = true },
     savePlan() {

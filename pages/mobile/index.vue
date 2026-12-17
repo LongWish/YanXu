@@ -39,7 +39,7 @@
       <view v-for="project in projectList" :key="project.projectId" class="stack">
         <button class="entry" :disabled="loading" @click="showProject(project.projectId)">
           <view class="row"><text class="entry-title">{{ project.name }}</text><text class="pill">{{ roleLabels[project.role] }}</text></view>
-          <text class="meta">{{ project.goal }} · {{ formatTime(project.dueAt) }}</text>
+          <text class="meta">{{ project.goal }} · {{ project.dueAt ? formatTime(project.dueAt) : '未设置截止时间' }}</text>
         </button>
         <view v-if="projectDetail?.projectId === project.projectId" class="panel">
           <view class="row">
@@ -56,6 +56,7 @@
             </button>
           </view>
           <text v-if="!projectDetail.tasks.length" class="meta">项目还没有任务</text>
+          <view v-if="project.role !== 'owner'" class="actions"><button class="btn" :disabled="loading" @click="leave(project)">退出项目</button></view>
         </view>
       </view>
     </view>
@@ -143,6 +144,17 @@ export default {
         callProject('getProjectProgress', { projectId })
       ])
       this.projectDetail = { projectId, tasks, progress, names: Object.fromEntries(members.map(member => [member.uid, member.nickname])) }
+    },
+    leave(project) {
+      uni.showModal({ title: '退出项目', content: project.name, success: ({ confirm }) => {
+        if (!confirm) return
+        this.run(async () => {
+          await callProject('leaveProject', { projectId: project.projectId })
+          this.projectDetail = null
+          if (this.query.projectId === project.projectId) this.query.projectId = ''
+          this.projectList = await listAll('listMyProjects')
+        })
+      } })
     },
     openTask(taskId, submissionId) { uni.navigateTo({ url: taskUrl(taskId, submissionId) }) },
     async openMessage(message) {
