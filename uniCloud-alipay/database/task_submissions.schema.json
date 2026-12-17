@@ -12,7 +12,9 @@
     "dueAtAtSubmission": {"bsonType":"timestamp"},
     "summary": {"bsonType":"string"},
     "url": {"bsonType":"string"},
-    "reviewStatus": {"bsonType":"string","enum":["pending","approved","returned"]},
+    "reviewStatus": {"bsonType":"string","enum":["pending","approved","returned","withdrawn"]},
+    "statusBeforeSubmission": {"bsonType":"string","enum":["in_progress","changes_requested"]},
+    "withdrawnAt": {"bsonType":"timestamp"},
     "reviewedBy": {"bsonType":"string"},
     "reviewedAt": {"bsonType":"timestamp"},
     "reviewComment": {"bsonType":"string"}

@@ -9,6 +9,7 @@ function matches(value, condition) {
   if (condition?.in) return condition.in.includes(value)
   if (condition && Object.hasOwn(condition, 'exists')) return (value !== undefined) === condition.exists
   if (condition && Object.hasOwn(condition, 'neq')) return value !== condition.neq
+  if (condition && Object.hasOwn(condition, 'gt')) return typeof value === 'number' && value > condition.gt
   return Array.isArray(value) ? value.includes(condition) : value === condition
 }
 
@@ -69,7 +70,7 @@ function source(tables, transactional) {
 const db = {
   command: {
     in: values => ({ in: values }), eq: value => value, exists: value => ({ exists: value }),
-    neq: value => ({ neq: value }), or: (...options) => ({ or: options })
+    neq: value => ({ neq: value }), gt: value => ({ gt: value }), or: (...options) => ({ or: options })
   },
   collection: name => source(live, false).collection(name),
   startTransaction: async () => {
@@ -159,6 +160,135 @@ test('task creation replay survives a plan change and rejects a reused key with 
   assert.equal(Object.keys(live.tasks).length, 1)
   assert.equal(Object.values(live.notifications).filter(row => row.type === 'task_assigned').length, 1)
   await assert.rejects(tasks.createTask('one', { ...input, title: '其他任务' }), { code: 'REQUEST_CONFLICT' })
+})
+
+test('project deadline may be cleared, omitted on edit, and set only if published tasks fit', async () => {
+  seed()
+  const created = await invoke('one', 'createProject', { requestId: 'optional-deadline', name: '实验', goal: '汇报' })
+  assert.equal(created.errCode, 0)
+  assert.equal(created.data.dueAt, null)
+  live.projects.p.startedAt = 100
+  const fields = { projectId: 'p', name: '实验', goal: '汇报' }
+  assert.equal((await invoke('one', 'updateProject', fields)).data.dueAt, 9000)
+  assert.equal((await invoke('one', 'updateProject', { ...fields, dueAt: null })).data.dueAt, null)
+  const published = await invoke('one', 'createTask', {
+    projectId: 'p', requestId: 'late', title: '作图', assigneeUid: 'worker',
+    deliverable: '结果图', acceptanceCriteria: '标注单位', dueAt: 12000
+  })
+  assert.equal(published.errCode, 0)
+  task('draft', 'draft', [], 15000)
+  const conflict = await invoke('one', 'updateProject', { ...fields, dueAt: 11000 })
+  assert.equal(conflict.errCode, 'DEADLINE_CONFLICT')
+  assert.deepEqual(conflict.data.tasks.map(row => row.taskId), [published.data.taskId])
+  assert.equal(live.projects.p.dueAt, null)
+  assert.equal((await invoke('one', 'updateProject', { ...fields, dueAt: 12000 })).data.dueAt, 12000)
+})
+
+test('drafts are private to managers and concurrent publishing only assigns once', async () => {
+  seed()
+  const input = { projectId: 'p', requestId: 'draft-1', title: '初稿', draft: true }
+  const created = await invoke('two', 'createTask', input)
+  assert.equal(created.errCode, 0)
+  const { taskId } = created.data
+  assert.equal(created.data.status, 'draft')
+  assert.equal((await invoke('two', 'createTask', input)).data.taskId, taskId)
+  assert.deepEqual((await tasks.listProjectTasks('one', { projectId: 'p' })).items, [])
+  assert.equal((await tasks.listProjectTasks('two', { projectId: 'p', includeDrafts: true })).items[0].taskId, taskId)
+  assert.equal((await invoke('worker', 'listProjectTasks', { projectId: 'p', includeDrafts: true })).errCode, 'FORBIDDEN')
+  assert.equal((await invoke('worker', 'getTask', { taskId })).errCode, 'FORBIDDEN')
+  assert.equal((await tasks.getProjectProgress('one', { projectId: 'p' })).total, 0)
+  assert.equal((await invoke('two', 'publishTask', { taskId, version: 1 })).errCode, 'INVALID_INPUT')
+
+  task('before', 'draft')
+  const changes = { title: '定稿', assigneeUid: 'worker', dueAt: 3000, deliverable: '图', acceptanceCriteria: '标注单位' }
+  const edited = await tasks.updateTaskPlan('two', { taskId, version: 1, changes: { ...changes, prerequisiteIds: ['before'] } })
+  assert.equal(edited.version, 2)
+  assert.deepEqual(Object.values(live.notifications), [])
+  const blocked = await invoke('two', 'publishTask', { taskId, version: 2 })
+  assert.equal(blocked.errCode, 'PREREQUISITES_UNPUBLISHED')
+  assert.deepEqual(blocked.data.blockingTaskIds, ['before'])
+  const ready = await tasks.updateTaskPlan('two', { taskId, version: 2, changes: { prerequisiteIds: [] } })
+  const results = await Promise.all(['one', 'two'].map(uid => invoke(uid, 'publishTask', { taskId, version: ready.version })))
+  assert.deepEqual(results.map(result => result.errCode).sort(), [0, 'VERSION_CONFLICT'])
+  assert.equal((await tasks.getTask('worker', { taskId })).status, 'ready')
+  assert.equal((await tasks.listMyTasks('worker', {})).items[0].taskId, taskId)
+  assert.deepEqual(Object.values(live.notifications).map(row => [row.type, row.recipientUid]), [['task_assigned', 'worker']])
+})
+
+test('withdrawal preserves versions and restores both possible pre-submission statuses', async () => {
+  seed()
+  task('A', 'in_progress')
+  const input = { taskId: 'A', summary: '结果', url: 'https://example.com/result' }
+  const first = await tasks.submitTask('worker', { ...input, requestId: 'first' })
+  const target = { taskId: 'A', submissionId: first.submissionId }
+  assert.equal((await invoke('one', 'withdrawSubmission', target)).errCode, 'FORBIDDEN')
+  assert.equal((await tasks.withdrawSubmission('worker', target)).submission.reviewStatus, 'withdrawn')
+  assert.equal(live.tasks.A.status, 'in_progress')
+  assert.equal(live.tasks.A.currentSubmissionId, null)
+  assert.equal((await tasks.listPendingReviews('one', { projectId: 'p' })).items.length, 0)
+
+  const second = await tasks.submitTask('worker', { ...input, requestId: 'second' })
+  await tasks.reviewSubmission('two', { taskId: 'A', submissionId: second.submissionId, decision: 'return', comment: '缺单位' })
+  const third = await tasks.submitTask('worker', { ...input, requestId: 'third' })
+  await tasks.withdrawSubmission('worker', target)
+  assert.equal(live.tasks.A.currentSubmissionId, third.submissionId)
+  await tasks.withdrawSubmission('worker', { taskId: 'A', submissionId: third.submissionId })
+  assert.equal(live.tasks.A.status, 'changes_requested')
+  const fourth = await tasks.submitTask('worker', { ...input, requestId: 'fourth' })
+  assert.equal(fourth.versionNo, 4)
+  const finalTarget = { taskId: 'A', submissionId: fourth.submissionId }
+  await tasks.reviewSubmission('two', { ...finalTarget, decision: 'approve' })
+  assert.equal((await invoke('worker', 'withdrawSubmission', finalTarget)).errCode, 'REVIEW_CONFLICT')
+  const history = await tasks.listSubmissions('worker', { taskId: 'A' })
+  assert.deepEqual(history.items.map(row => row.reviewStatus), ['approved', 'withdrawn', 'returned', 'withdrawn'])
+})
+
+test('a legacy pending resubmission can be withdrawn and restores changes requested', async () => {
+  seed()
+  task('A', 'pending_review')
+  live.tasks.A.currentSubmissionId = 'legacy'
+  live.task_submissions.legacy = { _id: 'legacy', taskId: 'A', versionNo: 2, submittedBy: 'worker', reviewStatus: 'pending' }
+  await tasks.withdrawSubmission('worker', { taskId: 'A', submissionId: 'legacy' })
+  assert.equal(live.tasks.A.status, 'changes_requested')
+  assert.equal(live.task_submissions.legacy.reviewStatus, 'withdrawn')
+})
+
+test('review and withdrawal of the same version cannot both succeed', async () => {
+  for (const first of ['review', 'withdraw']) {
+    seed()
+    task('A', 'in_progress')
+    const { submissionId } = await tasks.submitTask('worker', {
+      taskId: 'A', requestId: 'concurrent-result', summary: '结果', url: 'https://example.com/result'
+    })
+    const target = { taskId: 'A', submissionId }
+    const actions = {
+      review: () => invoke('two', 'reviewSubmission', { ...target, decision: 'approve' }),
+      withdraw: () => invoke('worker', 'withdrawSubmission', target)
+    }
+    const second = first === 'review' ? 'withdraw' : 'review'
+    const outcomes = await Promise.all([actions[first](), actions[second]()])
+    assert.deepEqual(outcomes.map(result => result.errCode).sort(), [0, 'REVIEW_CONFLICT'])
+    const reviewWon = outcomes[first === 'review' ? 0 : 1].errCode === 0
+    assert.equal(live.task_submissions[submissionId].reviewStatus, reviewWon ? 'approved' : 'withdrawn')
+    assert.equal(live.tasks.A.status, reviewWon ? 'approved' : 'in_progress')
+    assert.equal(live.tasks.A.currentSubmissionId, reviewWon ? submissionId : null)
+    assert.ok(conflictCount > 0)
+  }
+})
+
+test('concurrent dependency edits cannot create a cycle across two tasks', async () => {
+  seed()
+  task('A', 'not_started')
+  task('B', 'not_started')
+  const outcomes = await Promise.all([
+    invoke('one', 'updateTaskPlan', { taskId: 'A', version: 1, changes: { prerequisiteIds: ['B'] } }),
+    invoke('two', 'updateTaskPlan', { taskId: 'B', version: 1, changes: { prerequisiteIds: ['A'] } })
+  ])
+  assert.deepEqual(outcomes.map(result => result.errCode).sort(), [0, 'DEPENDENCY_CYCLE'])
+  const failure = outcomes.find(result => result.errCode === 'DEPENDENCY_CYCLE')
+  assert.equal(failure.data.cycle.length, 3)
+  assert.equal(failure.data.cycle[0], failure.data.cycle[2])
+  assert.equal(live.tasks.A.prerequisiteIds.length + live.tasks.B.prerequisiteIds.length, 1)
 })
 
 test('task pages query only one page and load its prerequisite status across the page boundary', async () => {

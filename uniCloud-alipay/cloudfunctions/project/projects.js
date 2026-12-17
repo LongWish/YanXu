@@ -5,17 +5,16 @@ const {
   requiredText, timestamp
 } = require('./db')
 
-function projectFields({ name, goal, dueAt }) {
+function projectFields({ name, goal }) {
   return {
     name: requiredText(name, '项目名称', 100),
-    goal: requiredText(goal, '项目目标', 4000),
-    dueAt: timestamp(dueAt)
+    goal: requiredText(goal, '项目目标', 4000)
   }
 }
 
 function projectView(project, role) {
   const { _id, name, goal, createdBy, startedAt, dueAt } = project
-  return { projectId: _id, name, goal, createdBy, startedAt, dueAt, role }
+  return { projectId: _id, name, goal, createdBy, startedAt, dueAt: dueAt ?? null, role }
 }
 
 async function memberPage(filter, input, withDeparture = false) {
@@ -45,7 +44,10 @@ async function depart(projectId, actorUid, targetUid, status) {
     ensure(target.role !== 'owner', 'OWNER_TRANSFER_REQUIRED', '组长请先转让项目')
 
     // projectWrite fences assignments and approvals before checking outstanding work.
-    const unfinished = await all('tasks', { projectId, assigneeUid: targetUid, status: command.neq('approved') })
+    const unfinished = await all('tasks', {
+      projectId, assigneeUid: targetUid,
+      status: command.in(['not_started', 'in_progress', 'changes_requested', 'pending_review'])
+    })
     ensure(unfinished.length === 0, 'MEMBER_HAS_UNFINISHED_TASKS', '请先完成审核或交接未通过的任务', {
       tasks: unfinished.map(({ _id, title, status }) => ({ taskId: _id, title, status }))
     })
@@ -60,7 +62,7 @@ async function depart(projectId, actorUid, targetUid, status) {
 module.exports = {
   async createProject(uid, input) {
     const createRequestId = requiredText(input.requestId, '请求标识', 128)
-    const fields = projectFields(input)
+    const fields = { ...projectFields(input), dueAt: input.dueAt == null ? null : timestamp(input.dueAt) }
     const projectId = identifier(uid, createRequestId)
     const startedAt = Date.now()
     const project = { _id: projectId, ...fields, createdBy: uid, startedAt, createRequestId, revision: 0 }
@@ -72,7 +74,7 @@ module.exports = {
     }
     const previous = await existing()
     if (previous) return previous
-    ensure(fields.dueAt > startedAt, 'INVALID_INPUT', '项目截止时间必须晚于创建时间')
+    ensure(fields.dueAt === null || fields.dueAt > startedAt, 'INVALID_INPUT', '项目截止时间必须晚于创建时间')
     try {
       await inTransaction(async transaction => {
         await transaction.collection('projects').add(project)
@@ -110,13 +112,16 @@ module.exports = {
   async updateProject(uid, input) {
     const projectId = requiredText(input.projectId, '项目 ID', 128)
     const fields = projectFields(input)
+    if (input.dueAt !== undefined) fields.dueAt = input.dueAt === null ? null : timestamp(input.dueAt)
     return projectWrite(projectId, async (transaction, project) => {
       await member(transaction, projectId, uid, ['owner'])
-      ensure(fields.dueAt > project.startedAt, 'INVALID_INPUT', '项目截止时间必须晚于开始时间')
-      if (fields.dueAt < project.dueAt) {
-        const tasks = await all('tasks', { projectId, dueAt: command.gt(fields.dueAt) })
-        ensure(tasks.length === 0, 'DEADLINE_CONFLICT', '有任务晚于新的项目截止时间',
-          { tasks: tasks.map(({ _id, title, dueAt }) => ({ taskId: _id, title, dueAt })) })
+      if (Number.isFinite(fields.dueAt)) {
+        ensure(fields.dueAt > project.startedAt, 'INVALID_INPUT', '项目截止时间必须晚于开始时间')
+        if (project.dueAt == null || fields.dueAt < project.dueAt) {
+          const tasks = await all('tasks', { projectId, dueAt: command.gt(fields.dueAt), status: command.neq('draft') })
+          ensure(tasks.length === 0, 'DEADLINE_CONFLICT', '有已派发任务晚于新的项目截止时间',
+            { tasks: tasks.map(({ _id, title, dueAt }) => ({ taskId: _id, title, dueAt })) })
+        }
       }
       await transaction.collection('projects').doc(projectId).update(fields)
       return projectView({ ...project, ...fields }, 'owner')

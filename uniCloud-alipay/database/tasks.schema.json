@@ -7,19 +7,19 @@
     "projectId": {"bsonType":"string"},
     "title": {"bsonType":"string"},
     "createFingerprint": {"bsonType":"string"},
-    "assigneeUid": {"bsonType":"string"},
-    "dueAt": {"bsonType":"timestamp"},
+    "assigneeUid": {"bsonType":["string","null"]},
+    "dueAt": {"bsonType":["timestamp","null"]},
     "deliverable": {"bsonType":"string"},
     "acceptanceCriteria": {"bsonType":"string"},
     "prerequisiteIds": {"bsonType":"array","items":{"bsonType":"string"}},
-    "status": {"bsonType":"string","enum":["not_started","in_progress","pending_review","changes_requested","approved"]},
+    "status": {"bsonType":"string","enum":["draft","not_started","in_progress","pending_review","changes_requested","approved"]},
     "version": {"bsonType":"int","minimum":0},
     "submissionCount": {"bsonType":"int","minimum":0},
     "updatedAt": {"bsonType":"timestamp"},
     "startedAt": {"bsonType":"timestamp"},
     "progressNote": {"bsonType":"string"},
     "progressUpdatedAt": {"bsonType":"timestamp"},
-    "currentSubmissionId": {"bsonType":"string"},
-    "pendingSince": {"bsonType":"timestamp"}
+    "currentSubmissionId": {"bsonType":["string","null"]},
+    "pendingSince": {"bsonType":["timestamp","null"]}
   }
 }

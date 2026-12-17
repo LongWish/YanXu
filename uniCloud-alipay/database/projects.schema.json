@@ -8,7 +8,7 @@
     "goal": {"bsonType":"string"},
     "createdBy": {"bsonType":"string"},
     "startedAt": {"bsonType":"timestamp"},
-    "dueAt": {"bsonType":"timestamp"},
+    "dueAt": {"bsonType":["timestamp","null"]},
     "createRequestId": {"bsonType":"string"},
     "revision": {"bsonType":"int","minimum":0}
   }
