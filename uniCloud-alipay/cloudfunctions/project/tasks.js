@@ -5,6 +5,7 @@ const {
 
 const managers = ['owner', 'admin']
 const activeStates = ['not_started', 'in_progress', 'changes_requested']
+const reviewStates = ['pending_review', 'recheck']
 const reviewerFields = ['reviewerUids', 'reviewerUid']
 const day = 86400000
 const beijingOffset = 8 * 3600000
@@ -14,7 +15,7 @@ function graphOf(projectId) {
 }
 
 async function loadPrerequisites(tasks) {
-  const pending = tasks.filter(task => task.status === 'not_started' && task.prerequisiteIds.length)
+  const pending = tasks.filter(task => hasBlockingPrerequisites(task) && task.prerequisiteIds.length)
   const ids = [...new Set(pending.flatMap(task => task.prerequisiteIds))]
   const prerequisites = new Map()
   if (!ids.length) return prerequisites
@@ -40,8 +41,12 @@ function waitingOn(task, graph) {
   })
 }
 
+function hasBlockingPrerequisites(task) {
+  return activeStates.includes(task.status) || reviewStates.includes(task.status)
+}
+
 function taskView(task, graph, now = Date.now()) {
-  const waiting = task.status === 'not_started' ? waitingOn(task, graph) : []
+  const waiting = hasBlockingPrerequisites(task) ? waitingOn(task, graph) : []
   let status = task.status
   if (status === 'not_started') {
     status = waiting.length ? 'waiting' : task.plannedStartAt > now ? 'scheduled' : 'ready'
@@ -186,11 +191,11 @@ async function effectiveReviewerUids(source, task, submitter, membershipCache = 
   return eligible
 }
 
-function reviewAvailability(uid, submission, reviewerUids) {
+function reviewAvailability(uid, task, submission, reviewerUids, blockingTaskIds) {
   return {
     effectiveReviewerUids: reviewerUids,
     effectiveReviewerUid: reviewerUids.length === 1 ? reviewerUids[0] : null,
-    canReview: submission?.reviewStatus === 'pending' &&
+    canReview: blockingTaskIds.length === 0 && acceptsReview(task, submission) &&
       submission.submittedBy !== uid && (!reviewerUids.length || reviewerUids.includes(uid))
   }
 }
@@ -231,6 +236,95 @@ function dateStart(date) {
   ensure(Number.isFinite(value) && new Date(value + beijingOffset).toISOString().slice(0, 10) === date,
     'INVALID_INPUT', '日期无效')
   return value
+}
+
+function reviewChangeInput(input) {
+  const reason = requiredText(input.reason, '变更原因', 4000)
+  const action = input.action
+  ensure(['revoke_acceptance', 'update_review_basis'].includes(action), 'INVALID_INPUT', '复核变更类型无效')
+  if (action === 'revoke_acceptance') return { action, reason }
+  const changes = input.changes
+  ensure(changes && typeof changes === 'object' && !Array.isArray(changes) && Object.keys(changes).length &&
+    Object.keys(changes).every(key => ['deliverable', 'acceptanceCriteria', 'prerequisiteIds'].includes(key)),
+  'INVALID_INPUT', '复核变更需包含交付物、验收要求或完整前置列表')
+  const fields = {}
+  for (const key of ['deliverable', 'acceptanceCriteria']) {
+    if (key in changes) fields[key] = requiredText(changes[key], key, 4000)
+  }
+  if ('prerequisiteIds' in changes) fields.prerequisiteIds = idList(changes.prerequisiteIds, '前置任务').sort()
+  return { action, reason, changes: fields }
+}
+
+function reviewChangePlan(project, revision, task, graph, actor, change) {
+  const { action, changes = {} } = change
+  const revoke = action === 'revoke_acceptance'
+  ensure(task.status === 'approved' || (!revoke && reviewStates.includes(task.status)),
+    'TASK_LOCKED', '当前任务状态无法执行此复核变更')
+  ensure(task.currentSubmissionId, 'REVIEW_CONFLICT', '当前任务没有可处理的成果版本')
+  if (changes.prerequisiteIds) {
+    dependencies(changes.prerequisiteIds, graph, task._id)
+    checkPrerequisites(changes.prerequisiteIds, graph, task.projectId, false)
+  }
+  const before = key => key === 'prerequisiteIds' ? [...task.prerequisiteIds].sort() : task[key]
+  const details = Object.entries(changes).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before(key)))
+    .map(([field, to]) => ({ field, from: before(field), to }))
+  ensure(revoke || details.length, 'NO_CHANGES', '交付要求和前置关系没有变化')
+
+  const recheckPolicy = project.recheckPolicy ?? 'preserve'
+  const successors = new Map()
+  for (const row of graph.values()) {
+    for (const id of row.prerequisiteIds) {
+      if (!successors.has(id)) successors.set(id, [])
+      successors.get(id).push(row)
+    }
+  }
+  // A preserved approval remains a valid prerequisite, so its downstream work is unaffected.
+  const sourceStatus = revoke ? 'changes_requested'
+    : task.status === 'approved' && recheckPolicy === 'preserve' ? 'approved' : 'recheck'
+  const projected = new Map(graph)
+  projected.set(task._id, { ...task, ...changes, status: sourceStatus })
+  const visited = new Set([task._id])
+  const queue = sourceStatus === 'approved' ? [] : [task._id]
+  const affected = []
+  for (let i = 0; i < queue.length; i++) {
+    for (const next of successors.get(queue[i]) ?? []) {
+      if (visited.has(next._id)) continue
+      visited.add(next._id)
+      if (next.status === 'draft') continue
+      const status = (next.status === 'approved' && recheckPolicy !== 'preserve') ||
+        next.status === 'pending_review' ? 'recheck' : next.status
+      if (status !== next.status) projected.set(next._id, { ...next, status })
+      affected.push(next)
+      // Only a newly invalidated approval changes the prerequisites of its own successors.
+      if (next.status === 'approved' && status === 'recheck') queue.push(next._id)
+    }
+  }
+  const requiresOwner = recheckPolicy === 'owner_confirmation'
+  const now = Date.now()
+  const impacts = [task, ...affected].map(row => {
+    const previous = taskView(row, graph, now)
+    const after = taskView(projected.get(row._id), projected, now)
+    return {
+      taskId: row._id, title: row.title, submissionId: row.currentSubmissionId ?? null,
+      fromStatus: previous.status, toStatus: after.status, blockingTaskIds: after.blockingTaskIds
+    }
+  })
+  return {
+    revision, recheckPolicy, requiresOwner, canConfirm: !requiresOwner || actor.role === 'owner',
+    confirmation: hash(JSON.stringify([project._id, revision, task._id, change, impacts])), impacts, details
+  }
+}
+
+async function requirePrerequisites(transaction, task) {
+  const graph = await transactionPrerequisites(transaction, task.prerequisiteIds)
+  const blockingTaskIds = waitingOn(task, graph)
+  ensure(!blockingTaskIds.length, 'PREREQUISITES_PENDING', '仍有前置任务未通过', { blockingTaskIds })
+  return graph
+}
+
+function acceptsReview(task, submission) {
+  return submission?.taskId === task._id && (submission.reviewStatus === 'pending' ||
+    (task.status === 'recheck' && submission.reviewStatus === 'approved'))
 }
 
 module.exports = {
@@ -319,7 +413,7 @@ module.exports = {
         Object.keys(changes).length > 0 && Object.keys(changes).every(key => editable.includes(key)),
       'INVALID_INPUT', '任务计划字段不正确')
       const keys = Object.keys(changes)
-      if (task.status === 'pending_review') {
+      if (reviewStates.includes(task.status)) {
         ensure(keys.every(key => reviewerFields.includes(key)), 'TASK_LOCKED', '待审核任务只允许调整审核人')
       } else {
         ensure(draft || activeStates.includes(task.status), 'TASK_LOCKED', '当前状态下任务计划已锁定')
@@ -330,7 +424,7 @@ module.exports = {
       const fields = {}
       // The transaction has fenced project writes before this cross-document graph query.
       const graph = 'prerequisiteIds' in changes ? await graphOf(task.projectId)
-        : await transactionPrerequisites(transaction, task.status === 'not_started' ? task.prerequisiteIds : [])
+        : await transactionPrerequisites(transaction, hasBlockingPrerequisites(task) ? task.prerequisiteIds : [])
       if ('title' in changes) fields.title = requiredText(changes.title, '任务名称', 200)
       if ('assigneeUid' in changes) {
         const text = draft ? draftText : requiredText
@@ -353,7 +447,7 @@ module.exports = {
       const reviewerUids = reviewerInput(changes)
       if (reviewerUids !== undefined) {
         fields.reviewerUids = reviewerUids
-        const pending = reviewerUids.length && task.status === 'pending_review'
+        const pending = reviewerUids.length && reviewStates.includes(task.status)
           ? await getDoc(transaction, 'task_submissions', task.currentSubmissionId) : null
         await checkReviewers(transaction, task.projectId, reviewerUids,
           'assigneeUid' in fields ? fields.assigneeUid : task.assigneeUid, pending?.submittedBy)
@@ -385,6 +479,63 @@ module.exports = {
     })
   },
 
+  async previewReviewChange(uid, input) {
+    const change = reviewChangeInput(input)
+    const task = await readTask(db, requiredText(input.taskId, '任务 ID', 128))
+    const project = await getDoc(db, 'projects', task.projectId)
+    ensure(project, 'NOT_FOUND', '项目不存在')
+    const actor = await member(db, task.projectId, uid, managers)
+    const graph = await graphOf(task.projectId)
+    const current = graph.get(task._id)
+    ensure(current, 'NOT_FOUND', '任务不存在')
+    const plan = reviewChangePlan(project, project.revision, current, graph, actor, change)
+    ensure((await getDoc(db, 'projects', task.projectId))?.revision === project.revision,
+      'RECHECK_PREVIEW_STALE', '项目内容已变化，请重新预览')
+    return plan
+  },
+
+  async confirmReviewChange(uid, input) {
+    const change = reviewChangeInput(input)
+    const confirmation = requiredText(input.confirmation, '变更确认标识', 128)
+    return taskWrite(uid, input, async (transaction, project, task, actor) => {
+      requireManager(actor)
+      ensure(input.revision === project.revision - 1, 'RECHECK_PREVIEW_STALE', '项目内容已变化，请重新预览')
+      const graph = await graphOf(task.projectId)
+      graph.set(task._id, task)
+      const plan = reviewChangePlan(project, input.revision, task, graph, actor, change)
+      ensure(plan.confirmation === confirmation, 'RECHECK_PREVIEW_STALE', '变更内容已变化，请重新预览')
+      ensure(plan.canConfirm, 'OWNER_CONFIRMATION_REQUIRED', '此变更须由当前组长确认')
+      const now = Date.now()
+      const revoke = change.action === 'revoke_acceptance'
+      const event = { action: change.action, by: uid, at: now, reason: change.reason, sourceTaskId: task._id }
+      for (const impact of plan.impacts) {
+        const row = graph.get(impact.taskId)
+        const isSource = row._id === task._id
+        if (!isSource && impact.toStatus !== 'recheck') continue
+        const patch = isSource ? { ...change.changes } : {}
+        const submission = await getDoc(transaction, 'task_submissions', row.currentSubmissionId)
+        const valid = row.status === 'approved'
+          ? submission?.taskId === row._id && submission.reviewStatus === 'approved'
+          : acceptsReview(row, submission)
+        ensure(valid, 'REVIEW_CONFLICT', '未找到对应的当前成果，请刷新')
+        await transaction.collection('task_submissions').doc(submission._id).update({
+          reviewHistory: [...(submission.reviewHistory ?? []), event]
+        })
+        if ((isSource && revoke) || impact.toStatus === 'recheck') {
+          if (isSource && revoke) {
+            Object.assign(patch, { status: 'changes_requested', pendingSince: null, recheck: null })
+          } else {
+            Object.assign(patch, { status: 'recheck', pendingSince: now, recheck: event })
+          }
+          await notify(transaction, row, row.assigneeUid,
+            isSource && revoke ? 'acceptance_revoked' : 'submission_recheck', project.revision, submission._id)
+        }
+        await patchTask(transaction, row, patch)
+      }
+      return { recheckPolicy: plan.recheckPolicy, impacts: plan.impacts, revision: project.revision }
+    })
+  },
+
   async handoffTask(uid, input) {
     const assigneeUid = requiredText(input.assigneeUid, '接手成员 ID', 128)
     return taskWrite(uid, input, async (transaction, project, task, actor) => {
@@ -394,7 +545,7 @@ module.exports = {
       await member(transaction, task.projectId, assigneeUid)
       ensure(assigneeUid !== task.assigneeUid, 'INVALID_INPUT', '请选择另一位在组成员')
       ensure(!configuredReviewerUids(task).includes(assigneeUid), 'INVALID_INPUT', '请先调整审核人，任务执行人须回避审核')
-      const prerequisites = await transactionPrerequisites(transaction, task.status === 'not_started' ? task.prerequisiteIds : [])
+      const prerequisites = await transactionPrerequisites(transaction, task.prerequisiteIds)
       const updated = await patchTask(transaction, task, { assigneeUid })
       await notifyReassignment(transaction, task, assigneeUid, project.revision)
       return taskView(updated, prerequisites)
@@ -445,7 +596,7 @@ module.exports = {
     const now = Date.now()
     const filter = {
       assigneeUid: uid,
-      status: view === 'pending_review' ? 'pending_review' : command.in(activeStates)
+      status: command.in(view === 'pending_review' ? reviewStates : activeStates)
     }
     if (projectId !== undefined) {
       filter.projectId = requiredText(projectId, '项目 ID', 128)
@@ -484,19 +635,17 @@ module.exports = {
     const actor = await member(db, task.projectId, uid)
     if (task.status === 'draft') requireManager(actor)
     const view = taskView(task, await loadPrerequisites([task]))
-    if (task.status !== 'pending_review' || !managers.includes(actor.role)) return view
+    if (!reviewStates.includes(task.status) || !managers.includes(actor.role)) return view
     const submission = await getDoc(db, 'task_submissions', task.currentSubmissionId)
     const reviewerUids = await effectiveReviewerUids(db, task, submission?.submittedBy)
-    return { ...view, ...reviewAvailability(uid, submission, reviewerUids) }
+    return { ...view, ...reviewAvailability(uid, task, submission, reviewerUids, view.blockingTaskIds) }
   },
 
   async startTask(uid, input) {
     return taskWrite(uid, input, async (transaction, project, task) => {
       requireAssignee(task, uid)
       ensure(task.status === 'not_started', 'TASK_LOCKED', '当前状态无法开始任务')
-      const prerequisites = await transactionPrerequisites(transaction, task.prerequisiteIds)
-      const blockingTaskIds = waitingOn(task, prerequisites)
-      ensure(!blockingTaskIds.length, 'PREREQUISITES_PENDING', '仍有前置任务未通过', { blockingTaskIds })
+      const prerequisites = await requirePrerequisites(transaction, task)
       const now = Date.now()
       ensure(!(task.plannedStartAt > now), 'START_TIME_PENDING', '尚未到计划开始时间', { plannedStartAt: task.plannedStartAt })
       const updated = await patchTask(transaction, task, { status: 'in_progress', startedAt: now })
@@ -510,7 +659,7 @@ module.exports = {
       requireAssignee(task, uid)
       ensure(['in_progress', 'changes_requested'].includes(task.status), 'TASK_LOCKED', '当前状态无法更新进展')
       const updated = await patchTask(transaction, task, { progressNote, progressUpdatedAt: Date.now() })
-      return taskView(updated, new Map())
+      return taskView(updated, await transactionPrerequisites(transaction, task.prerequisiteIds))
     })
   },
 
@@ -532,6 +681,7 @@ module.exports = {
         return submissionView(existing)
       }
       ensure(['in_progress', 'changes_requested'].includes(task.status), 'TASK_LOCKED', '当前状态无法提交成果')
+      await requirePrerequisites(transaction, task)
       const submission = {
         _id, requestId, taskId: task._id, versionNo: task.submissionCount + 1, submittedBy: uid,
         submittedAt: Date.now(), dueAtAtSubmission: task.dueAt, summary, url, reviewStatus: 'pending',
@@ -540,7 +690,7 @@ module.exports = {
       await transaction.collection('task_submissions').add(submission)
       await patchTask(transaction, task, {
         status: 'pending_review', currentSubmissionId: _id,
-        submissionCount: submission.versionNo, pendingSince: submission.submittedAt
+        submissionCount: submission.versionNo, pendingSince: submission.submittedAt, recheck: null
       })
       return submissionView(submission)
     })
@@ -554,12 +704,13 @@ module.exports = {
       ensure(submission.submittedBy === uid, 'FORBIDDEN', '只有提交人可以撤回此版本')
       const result = row => ({ taskId: task._id, submission: submissionView(row) })
       if (submission.reviewStatus === 'withdrawn') return result(submission)
-      ensure(task.status === 'pending_review' && task.currentSubmissionId === submissionId &&
+      ensure(reviewStates.includes(task.status) && task.currentSubmissionId === submissionId &&
+        (task.status !== 'recheck' || task.version === input.version) &&
         submission.reviewStatus === 'pending', 'REVIEW_CONFLICT', '成果版本或审核状态已变化，请刷新')
       const withdrawal = { reviewStatus: 'withdrawn', withdrawnAt: Date.now() }
       await transaction.collection('task_submissions').doc(submissionId).update(withdrawal)
       await patchTask(transaction, task, {
-        status: statusAfterWithdrawal(submission), currentSubmissionId: null, pendingSince: null
+        status: statusAfterWithdrawal(submission), currentSubmissionId: null, pendingSince: null, recheck: null
       })
       return result({ ...submission, ...withdrawal })
     })
@@ -573,12 +724,13 @@ module.exports = {
       ? requiredText(input.comment, '审核意见', 4000) : ''
     return taskWrite(uid, input, async (transaction, project, task, actor) => {
       requireManager(actor)
-      ensure(task.status === 'pending_review' && task.currentSubmissionId === submissionId,
+      ensure(reviewStates.includes(task.status) && task.currentSubmissionId === submissionId &&
+        (task.status !== 'recheck' || task.version === input.version),
         'REVIEW_CONFLICT', '成果版本或审核状态已变化，请刷新')
       const submission = await getDoc(transaction, 'task_submissions', submissionId)
-      ensure(submission && submission.taskId === task._id && submission.reviewStatus === 'pending',
-        'REVIEW_CONFLICT', '该成果版本已不能审核')
+      ensure(acceptsReview(task, submission), 'REVIEW_CONFLICT', '该成果版本已不能审核')
       ensure(submission.submittedBy !== uid, 'FORBIDDEN', '不能审核本人提交的成果')
+      await requirePrerequisites(transaction, task)
       const reviewerUids = await effectiveReviewerUids(transaction, task, submission.submittedBy)
       ensure(!reviewerUids.length || reviewerUids.includes(uid), 'FORBIDDEN', '当前成果由指定审核人审核', {
         reviewerUids,
@@ -588,13 +740,23 @@ module.exports = {
         reviewStatus: decision === 'approve' ? 'approved' : 'returned',
         reviewedBy: uid, reviewedAt: Date.now(), reviewComment
       }
+      if (task.status === 'recheck') {
+        const history = submission.reviewHistory ?? []
+        const original = history.some(item => item.action === 'original_review') || !submission.reviewedBy ? [] : [{
+          action: 'original_review', by: submission.reviewedBy, at: submission.reviewedAt,
+          decision: submission.reviewStatus, comment: submission.reviewComment ?? ''
+        }]
+        review.reviewHistory = [...original, ...history, {
+          action: 'recheck', by: uid, at: review.reviewedAt, decision: review.reviewStatus, comment: reviewComment
+        }]
+      }
       // Find candidate IDs after fencing project writes, then read their relevant state in this transaction.
       const successors = decision === 'approve' ? await all('tasks', {
         projectId: task.projectId, status: 'not_started', prerequisiteIds: task._id
       }) : []
       await transaction.collection('task_submissions').doc(submissionId).update(review)
       const updated = await patchTask(transaction, task, {
-        status: decision === 'approve' ? 'approved' : 'changes_requested'
+        status: decision === 'approve' ? 'approved' : 'changes_requested', recheck: null, pendingSince: null
       })
       await notify(transaction, task, submission.submittedBy,
         decision === 'approve' ? 'submission_approved' : 'submission_returned', project.revision, submissionId)
@@ -623,13 +785,15 @@ module.exports = {
   async listPendingReviews(uid, input) {
     const projectId = requiredText(input.projectId, '项目 ID', 128)
     await member(db, projectId, uid, managers)
-    const result = await page('tasks', { projectId, status: 'pending_review' }, input, [['pendingSince', 'asc']])
+    const result = await page('tasks', { projectId, status: command.in(reviewStates) }, input, [['pendingSince', 'asc']])
+    const graph = await loadPrerequisites(result.items)
     const membershipCache = new Map()
     const items = await Promise.all(result.items.map(async task => {
       const submission = await getDoc(db, 'task_submissions', task.currentSubmissionId)
-      if (submission?.reviewStatus !== 'pending') return null
+      if (!acceptsReview(task, submission)) return null
       const reviewerUids = await effectiveReviewerUids(db, task, submission.submittedBy, membershipCache)
-      return { ...taskView(task, new Map()), ...reviewAvailability(uid, submission, reviewerUids), submission: submissionView(submission) }
+      const view = taskView(task, graph)
+      return { ...view, ...reviewAvailability(uid, task, submission, reviewerUids, view.blockingTaskIds), submission: submissionView(submission) }
     }))
     return { ...result, items: items.filter(Boolean) }
   },

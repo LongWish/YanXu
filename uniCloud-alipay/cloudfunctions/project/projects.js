@@ -14,7 +14,8 @@ function projectFields({ name, goal }) {
 
 function projectView(project, role) {
   const { _id, name, goal, createdBy, startedAt, dueAt } = project
-  return { projectId: _id, name, goal, createdBy, startedAt, dueAt: dueAt ?? null, role }
+  return { projectId: _id, name, goal, createdBy, startedAt, dueAt: dueAt ?? null,
+    recheckPolicy: project.recheckPolicy ?? 'preserve', role }
 }
 
 async function memberPage(filter, input, withDeparture = false) {
@@ -46,7 +47,7 @@ async function depart(projectId, actorUid, targetUid, status) {
     // projectWrite fences assignments and approvals before checking outstanding work.
     const unfinished = await all('tasks', {
       projectId, assigneeUid: targetUid,
-      status: command.in(['not_started', 'in_progress', 'changes_requested', 'pending_review'])
+      status: command.in(['not_started', 'in_progress', 'changes_requested', 'pending_review', 'recheck'])
     })
     ensure(unfinished.length === 0, 'MEMBER_HAS_UNFINISHED_TASKS', '请先完成审核或交接未通过的任务', {
       tasks: unfinished.map(({ _id, title, status }) => ({ taskId: _id, title, status }))
@@ -125,6 +126,18 @@ module.exports = {
       }
       await transaction.collection('projects').doc(projectId).update(fields)
       return projectView({ ...project, ...fields }, 'owner')
+    })
+  },
+
+  async setRecheckPolicy(uid, input) {
+    const projectId = requiredText(input.projectId, '项目 ID', 128)
+    const { recheckPolicy } = input
+    ensure(['preserve', 'automatic', 'owner_confirmation'].includes(recheckPolicy),
+      'INVALID_INPUT', '复核策略无效')
+    return projectWrite(projectId, async (transaction, project) => {
+      await member(transaction, projectId, uid, ['owner'])
+      await transaction.collection('projects').doc(projectId).update({ recheckPolicy })
+      return projectView({ ...project, recheckPolicy }, 'owner')
     })
   },
 

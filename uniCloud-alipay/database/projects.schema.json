@@ -9,6 +9,7 @@
     "createdBy": {"bsonType":"string"},
     "startedAt": {"bsonType":"timestamp"},
     "dueAt": {"bsonType":["timestamp","null"]},
+    "recheckPolicy": {"bsonType":"string","enum":["preserve","automatic","owner_confirmation"]},
     "createRequestId": {"bsonType":"string"},
     "revision": {"bsonType":"int","minimum":0}
   }

@@ -456,6 +456,133 @@ test('an active reviewer remains assigned after another loses access and only on
   assert.equal(live.tasks.A.status, outcome.status)
 })
 
+function reviewedTask(id, status = 'approved', prerequisiteIds = []) {
+  task(id, status, prerequisiteIds)
+  const submissionId = id + '-v1'
+  Object.assign(live.tasks[id], { currentSubmissionId: submissionId, submissionCount: 1, pendingSince: 1 })
+  live.task_submissions[submissionId] = {
+    _id: submissionId, taskId: id, versionNo: 1, submittedBy: 'worker',
+    reviewStatus: status === 'pending_review' ? 'pending' : 'approved',
+    ...(status === 'approved' ? { reviewedBy: 'two', reviewedAt: 1, reviewComment: '原验收意见' } : {})
+  }
+}
+
+function confirmChange(uid, input, preview) {
+  return invoke(uid, 'confirmReviewChange', { ...input, revision: preview.revision, confirmation: preview.confirmation })
+}
+
+test('preserve keeps downstream approvals valid and leaves their successors available', async () => {
+  seed()
+  reviewedTask('A')
+  reviewedTask('B', 'approved', ['A'])
+  task('C', 'not_started', ['B'])
+  const edit = { taskId: 'B', action: 'update_review_basis', reason: '细化验收要求', changes: {
+    acceptanceCriteria: '保留原验收，补充要求说明'
+  } }
+  const editPreview = await tasks.previewReviewChange('two', edit)
+  assert.equal(editPreview.impacts[0].toStatus, 'approved')
+  assert.equal((await confirmChange('two', edit, editPreview)).errCode, 0)
+  assert.equal(live.tasks.B.acceptanceCriteria, edit.changes.acceptanceCriteria)
+  const input = { taskId: 'A', action: 'revoke_acceptance', reason: '上游重新测量' }
+  assert.equal((await tasks.getTask('worker', { taskId: 'C' })).status, 'ready')
+  const preview = await tasks.previewReviewChange('two', input)
+  assert.equal(preview.recheckPolicy, 'preserve')
+  assert.deepEqual(preview.impacts.map(row => [row.taskId, row.toStatus]), [['A', 'changes_requested'], ['B', 'approved']])
+  assert.equal((await confirmChange('two', input, preview)).errCode, 0)
+  assert.equal(live.tasks.B.status, 'approved')
+  assert.equal((await tasks.getTask('worker', { taskId: 'C' })).status, 'ready')
+  assert.equal(live.task_submissions['A-v1'].reviewStatus, 'approved')
+  assert.equal(live.task_submissions['A-v1'].reviewHistory[0].action, 'revoke_acceptance')
+})
+
+test('a pending version sent to recheck can be withdrawn only with the current task version', async () => {
+  seed()
+  reviewedTask('A', 'pending_review')
+  const input = { taskId: 'A', action: 'update_review_basis', reason: '调整要求', changes: {
+    acceptanceCriteria: '注明取样时间'
+  } }
+  const preview = await tasks.previewReviewChange('two', input)
+  assert.equal((await confirmChange('two', input, preview)).errCode, 0)
+  const target = { taskId: 'A', submissionId: 'A-v1' }
+  assert.equal((await invoke('worker', 'withdrawSubmission', { ...target, version: 1 })).errCode, 'REVIEW_CONFLICT')
+  assert.equal((await invoke('worker', 'withdrawSubmission', { ...target, version: live.tasks.A.version })).errCode, 0)
+  assert.equal(live.tasks.A.status, 'in_progress')
+  assert.equal(live.tasks.A.recheck, null)
+  assert.equal(live.task_submissions['A-v1'].reviewStatus, 'withdrawn')
+  assert.equal(live.task_submissions['A-v1'].reviewHistory[0].reason, '调整要求')
+})
+
+test('automatic recheck follows approved successors and waits for replacement prerequisites', async () => {
+  seed()
+  live.projects.p.recheckPolicy = 'automatic'
+  reviewedTask('A')
+  reviewedTask('B', 'approved', ['A'])
+  reviewedTask('C', 'pending_review', ['B'])
+  task('D', 'not_started', ['B'])
+  task('E', 'in_progress', ['A'])
+  const input = { taskId: 'A', action: 'revoke_acceptance', reason: '修订测量' }
+  const preview = await tasks.previewReviewChange('two', input)
+  assert.ok(preview.impacts.some(row => row.taskId === 'D' && row.toStatus === 'waiting'))
+  assert.equal((await confirmChange('two', input, preview)).errCode, 0)
+  assert.equal(live.tasks.B.status, 'recheck')
+  assert.equal(live.tasks.C.status, 'recheck')
+  assert.equal(live.tasks.D.status, 'not_started')
+  assert.equal(live.tasks.E.version, 1)
+  assert.equal((await tasks.getProjectProgress('one', { projectId: 'p' })).approved, 0)
+  assert.equal((await tasks.listPendingReviews('two', { projectId: 'p' })).items.find(row => row.taskId === 'B').canReview, false)
+  assert.equal((await invoke('worker', 'leaveProject', { projectId: 'p' })).errCode, 'MEMBER_HAS_UNFINISHED_TASKS')
+  const recheck = { taskId: 'B', submissionId: 'B-v1', version: live.tasks.B.version, decision: 'approve' }
+  assert.equal((await invoke('two', 'reviewSubmission', recheck)).errCode, 'PREREQUISITES_PENDING')
+  assert.equal((await invoke('worker', 'submitTask', {
+    taskId: 'E', requestId: 'blocked', summary: '结果', url: 'https://example.com'
+  })).errCode, 'PREREQUISITES_PENDING')
+  const fresh = await tasks.submitTask('worker', {
+    taskId: 'A', requestId: 'replacement', summary: '修订结果', url: 'https://example.com'
+  })
+  assert.equal(fresh.versionNo, 2)
+  await tasks.reviewSubmission('one', { taskId: 'A', submissionId: fresh.submissionId, decision: 'approve' })
+  const outcomes = await Promise.all(['one', 'two'].map(uid => invoke(uid, 'reviewSubmission', recheck)))
+  assert.deepEqual(outcomes.map(row => row.errCode).sort(), [0, 'REVIEW_CONFLICT'])
+  assert.deepEqual(live.task_submissions['B-v1'].reviewHistory.map(row => row.action),
+    ['original_review', 'revoke_acceptance', 'recheck'])
+  assert.equal(live.task_submissions['B-v1'].reviewHistory[0].comment, '原验收意见')
+  assert.equal((await tasks.getTask('worker', { taskId: 'D' })).status, 'ready')
+  assert.equal((await tasks.getTask('two', { taskId: 'C' })).canReview, true)
+})
+
+test('owner confirmation binds the project revision and proposed fields, with no partial writes', async () => {
+  seed()
+  reviewedTask('A')
+  reviewedTask('B', 'approved', ['A'])
+  task('P', 'not_started')
+  assert.equal((await invoke('two', 'setRecheckPolicy', { projectId: 'p', recheckPolicy: 'automatic' })).errCode, 'FORBIDDEN')
+  assert.equal((await invoke('one', 'setRecheckPolicy', { projectId: 'p', recheckPolicy: 'owner_confirmation' })).errCode, 0)
+  const input = { taskId: 'A', action: 'update_review_basis', reason: '调整验收', changes: {
+    acceptanceCriteria: '核对误差', prerequisiteIds: ['P']
+  } }
+  const preview = await tasks.previewReviewChange('two', input)
+  assert.equal(preview.canConfirm, false)
+  assert.equal((await confirmChange('two', input, preview)).errCode, 'OWNER_CONFIRMATION_REQUIRED')
+  assert.equal((await confirmChange('one', { ...input, reason: '另一项变更' }, preview)).errCode, 'RECHECK_PREVIEW_STALE')
+  assert.equal((await invoke('one', 'previewReviewChange', {
+    ...input, changes: { prerequisiteIds: ['B'] }
+  })).errCode, 'DEPENDENCY_CYCLE')
+  await tasks.updateTaskPlan('one', { taskId: 'P', version: 1, changes: { dueAt: 2000 } })
+  assert.equal((await confirmChange('one', input, preview)).errCode, 'RECHECK_PREVIEW_STALE')
+  const latest = await tasks.previewReviewChange('one', input)
+  delete live.task_submissions['B-v1']
+  assert.equal((await confirmChange('one', input, latest)).errCode, 'REVIEW_CONFLICT')
+  assert.equal(live.tasks.A.status, 'approved')
+  assert.equal(live.task_submissions['A-v1'].reviewHistory, undefined)
+  assert.deepEqual(Object.values(live.notifications).map(item => item.type), ['deadline_changed'])
+  live.task_submissions['B-v1'] = { _id: 'B-v1', taskId: 'B', submittedBy: 'worker', reviewStatus: 'approved' }
+  assert.equal((await confirmChange('one', input, latest)).errCode, 0)
+  assert.equal(live.tasks.A.acceptanceCriteria, '核对误差')
+  assert.deepEqual(live.tasks.A.prerequisiteIds, ['P'])
+  assert.equal(live.tasks.A.status, 'recheck')
+  assert.equal(live.tasks.B.status, 'recheck')
+})
+
 test('task pages query only one page and load its prerequisite status across the page boundary', async () => {
   seed()
   task('A', 'not_started', ['Z'], 1000)

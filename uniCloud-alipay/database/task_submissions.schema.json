@@ -17,6 +17,7 @@
     "withdrawnAt": {"bsonType":"timestamp"},
     "reviewedBy": {"bsonType":"string"},
     "reviewedAt": {"bsonType":"timestamp"},
-    "reviewComment": {"bsonType":"string"}
+    "reviewComment": {"bsonType":"string"},
+    "reviewHistory": {"bsonType":"array","items":{"bsonType":"object"}}
   }
 }

@@ -7,7 +7,7 @@
     "recipientUid": {"bsonType":"string"},
     "projectId": {"bsonType":"string"},
     "taskId": {"bsonType":"string"},
-    "type": {"bsonType":"string","enum":["task_assigned","task_reassigned","deadline_changed","dependencies_changed","submission_approved","submission_returned","task_unlocked"]},
+    "type": {"bsonType":"string","enum":["task_assigned","task_reassigned","deadline_changed","dependencies_changed","submission_approved","submission_returned","submission_recheck","acceptance_revoked","task_unlocked"]},
     "eventKey": {"bsonType":"string"},
     "createdAt": {"bsonType":"timestamp"},
     "submissionId": {"bsonType":"string"},
