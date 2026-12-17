@@ -13,6 +13,7 @@
           <view class="metric-card"><text class="meta">负责人</text><text class="entry-title">{{ people[task.assigneeUid] || '项目成员' }}</text></view>
           <view class="metric-card"><text class="meta">截止时间</text><text class="entry-title">{{ formatTime(task.dueAt) }}</text></view>
         </view>
+        <text v-if="task.plannedStartAt" class="meta">计划开始 {{ formatTime(task.plannedStartAt) }}</text>
         <text class="label">交付物</text><text class="meta">{{ task.deliverable }}</text>
         <text class="label">验收要求</text><text class="meta">{{ task.acceptanceCriteria }}</text>
         <template v-if="task.prerequisiteIds.length">
@@ -77,7 +78,7 @@
             <!-- #endif -->
             <button class="btn" @click="copy(item.url)">复制成果链接</button>
           </view>
-          <template v-if="activeSubmission?.submissionId === item.submissionId && manager">
+          <template v-if="activeSubmission?.submissionId === item.submissionId && manager && task.canReview !== false">
             <template v-if="item.submittedBy !== uid">
               <text class="label">审核意见（退回时必填）</text>
               <textarea class="field" v-model="comment" maxlength="4000" placeholder="填写审核意见" />
@@ -117,7 +118,7 @@ export default {
     mine() { return this.uid === this.task?.assigneeUid },
     manager() { return ['owner', 'admin'].includes(this.project?.role) },
     canSubmit() { return this.mine && ['in_progress', 'changes_requested'].includes(this.task?.status) },
-    beforeStart() { return ['ready', 'waiting'].includes(this.task?.status) },
+    beforeStart() { return ['ready', 'waiting', 'scheduled'].includes(this.task?.status) },
     canEdit() { return this.manager && (this.beforeStart || ['in_progress', 'changes_requested'].includes(this.task?.status)) },
     latestReturn() {
       if (this.task?.status !== 'changes_requested') return null

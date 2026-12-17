@@ -21,9 +21,9 @@ function requiredText(value, field, maxLength) {
   return value.trim()
 }
 
-function timestamp(value) {
+function timestamp(value, field = '截止时间') {
   ensure(Number.isSafeInteger(value) && value > 0 && value <= 8640000000000000,
-    'INVALID_INPUT', '截止时间需为毫秒时间戳')
+    'INVALID_INPUT', field + '需为毫秒时间戳')
   return value
 }
 

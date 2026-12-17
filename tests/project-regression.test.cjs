@@ -291,6 +291,86 @@ test('concurrent dependency edits cannot create a cycle across two tasks', async
   assert.equal(live.tasks.A.prerequisiteIds.length + live.tasks.B.prerequisiteIds.length, 1)
 })
 
+test('scheduled tasks require both the planned start and approved prerequisites', async () => {
+  seed()
+  const now = Date.now()
+  live.projects.p.dueAt = now + 3600000
+  const draft = await tasks.createTask('one', {
+    projectId: 'p', requestId: 'scheduled', title: '准备汇报', draft: true,
+    assigneeUid: 'worker', dueAt: now + 1800000, plannedStartAt: now + 900000,
+    deliverable: '汇报提纲', acceptanceCriteria: '写明分工', prerequisiteIds: []
+  })
+  const { taskId } = draft
+  const published = await tasks.publishTask('one', { taskId, version: draft.version })
+  assert.equal(published.status, 'scheduled')
+  assert.equal((await tasks.listProjectTasks('worker', { projectId: 'p', status: 'scheduled' })).items[0].taskId, taskId)
+  const tooEarly = await invoke('worker', 'startTask', { taskId })
+  assert.equal(tooEarly.errCode, 'START_TIME_PENDING')
+  assert.equal(tooEarly.data.plannedStartAt, published.plannedStartAt)
+  assert.equal(live.tasks[taskId].status, 'not_started')
+
+  task('A', 'not_started')
+  const version = published.version
+  assert.equal((await invoke('one', 'updateTaskPlan', {
+    taskId, version, changes: { dueAt: published.plannedStartAt }
+  })).errCode, 'INVALID_INPUT')
+  const updated = await tasks.updateTaskPlan('one', {
+    taskId, version, changes: { plannedStartAt: now - 100, prerequisiteIds: ['A'] }
+  })
+  assert.equal(updated.status, 'waiting')
+  assert.equal((await invoke('worker', 'startTask', { taskId })).errCode, 'PREREQUISITES_PENDING')
+  const ready = await tasks.updateTaskPlan('one', {
+    taskId, version: updated.version, changes: { prerequisiteIds: [] }
+  })
+  assert.equal(ready.status, 'ready')
+  assert.equal((await tasks.startTask('worker', { taskId })).status, 'in_progress')
+})
+
+test('a named reviewer must be a manager and can only review submissions from someone else', async () => {
+  seed()
+  const input = {
+    projectId: 'p', requestId: 'reviewer', title: '整理资料', assigneeUid: 'worker',
+    dueAt: 1200, deliverable: '资料', acceptanceCriteria: '列清来源'
+  }
+  assert.equal((await invoke('one', 'createTask', { ...input, reviewerUid: 'worker' })).errCode, 'INVALID_INPUT')
+  assert.equal((await invoke('one', 'createTask', { ...input, assigneeUid: 'one', reviewerUid: 'worker' })).errCode, 'FORBIDDEN')
+  const { taskId } = await tasks.createTask('one', { ...input, reviewerUid: 'two' })
+  await tasks.startTask('worker', { taskId })
+  const { submissionId } = await tasks.submitTask('worker', {
+    taskId, requestId: 'result', summary: '结果', url: 'https://example.com/result'
+  })
+  const approval = { taskId, submissionId, decision: 'approve' }
+  const queue = await tasks.listPendingReviews('one', { projectId: 'p' })
+  assert.equal(queue.items[0].effectiveReviewerUid, 'two')
+  assert.equal(queue.items[0].canReview, false)
+  assert.equal((await tasks.getTask('two', { taskId })).canReview, true)
+  assert.equal((await invoke('one', 'reviewSubmission', approval)).errCode, 'FORBIDDEN')
+  assert.equal((await invoke('worker', 'updateTaskPlan', {
+    taskId, version: live.tasks[taskId].version, changes: { reviewerUid: 'one' }
+  })).errCode, 'FORBIDDEN')
+  await tasks.updateTaskPlan('one', {
+    taskId, version: live.tasks[taskId].version, changes: { reviewerUid: 'one' }
+  })
+  assert.equal((await invoke('two', 'reviewSubmission', approval)).errCode, 'FORBIDDEN')
+  assert.equal((await tasks.reviewSubmission('one', approval)).status, 'approved')
+})
+
+test('demoting a named reviewer restores default review without reopening self-review', async () => {
+  seed()
+  task('A', 'pending_review')
+  Object.assign(live.tasks.A, { currentSubmissionId: 'result', assigneeUid: 'one', reviewerUid: 'two' })
+  live.task_submissions.result = { _id: 'result', taskId: 'A', submittedBy: 'one', reviewStatus: 'pending' }
+  const approval = { taskId: 'A', submissionId: 'result', decision: 'approve' }
+  assert.equal((await invoke('one', 'setMemberRole', { projectId: 'p', uid: 'two', role: 'member' })).errCode, 0)
+  const view = await tasks.getTask('one', { taskId: 'A' })
+  assert.equal(view.effectiveReviewerUid, null)
+  assert.equal(view.canReview, false)
+  assert.equal((await invoke('one', 'reviewSubmission', approval)).errCode, 'FORBIDDEN')
+  assert.equal((await invoke('one', 'setMemberRole', { projectId: 'p', uid: 'worker', role: 'admin' })).errCode, 0)
+  assert.equal((await tasks.getTask('worker', { taskId: 'A' })).canReview, true)
+  assert.equal((await tasks.reviewSubmission('worker', approval)).status, 'approved')
+})
+
 test('task pages query only one page and load its prerequisite status across the page boundary', async () => {
   seed()
   task('A', 'not_started', ['Z'], 1000)
@@ -351,13 +431,19 @@ test('the client discards old pages and starts again on a revision mismatch', as
 
 test('transfer atomically changes the owner and revokes the previous owner privileges', async () => {
   seed()
-  assert.equal((await invoke('one', 'leaveProject', { projectId: 'p' })).errCode, 'OWNER_TRANSFER_REQUIRED')
+  const blocked = await invoke('one', 'leaveProject', { projectId: 'p' })
+  assert.equal(blocked.errCode, 'OWNER_TRANSFER_REQUIRED')
+  assert.equal(blocked.errMsg, '组长请先转让项目')
   assert.equal((await invoke('two', 'transferProjectOwner', { projectId: 'p', uid: 'worker' })).errCode, 'FORBIDDEN')
   assert.equal((await invoke('one', 'transferProjectOwner', { projectId: 'p', uid: 'two' })).errCode, 0)
   assert.deepEqual(Object.values(live.project_members).filter(row => row.role === 'owner').map(row => row.uid), ['two'])
   assert.equal((await invoke('one', 'getProject', { projectId: 'p' })).data.role, 'member')
   assert.equal((await invoke('one', 'setMemberRole', { projectId: 'p', uid: 'worker', role: 'admin' })).errCode, 'FORBIDDEN')
   assert.equal(live.projects.p.createdBy, 'one')
+  const departed = await invoke('one', 'leaveProject', { projectId: 'p' })
+  assert.equal(departed.errCode, 0)
+  assert.equal(departed.data.status, 'left')
+  assert.equal(departed.data.lastDeparture.role, 'member')
 })
 
 test('an assigned task must be handed off or approved before its assignee leaves', async () => {
@@ -370,6 +456,7 @@ test('an assigned task must be handed off or approved before its assignee leaves
   const handoff = { taskId: 'T', assigneeUid: 'two', version: 1 }
   const blocked = await invoke('worker', 'leaveProject', { projectId: 'p' })
   assert.equal(blocked.errCode, 'MEMBER_HAS_UNFINISHED_TASKS')
+  assert.equal(blocked.errMsg, '请先完成审核或交接未通过的任务')
   assert.deepEqual(blocked.data.tasks, [{ taskId: 'T', title: 'T', status: 'pending_review' }])
   assert.equal((await invoke('one', 'handoffTask', handoff)).errCode, 'TASK_LOCKED')
   assert.equal((await invoke('one', 'reviewSubmission', {
