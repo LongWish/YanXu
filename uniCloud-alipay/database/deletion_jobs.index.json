@@ -1,0 +1,34 @@
+[
+  {
+    "IndexName": "deletion_due",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        {"Name":"status","Direction":"1"},
+        {"Name":"nextAttemptAt","Direction":"1"},
+        {"Name":"_id","Direction":"1"}
+      ],
+      "MgoIsUnique": false
+    }
+  },
+  {
+    "IndexName": "project_deletions",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        {"Name":"projectId","Direction":"1"},
+        {"Name":"scope","Direction":"1"},
+        {"Name":"status","Direction":"1"}
+      ],
+      "MgoIsUnique": false
+    }
+  },
+  {
+    "IndexName": "purged_target",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        {"Name":"scope","Direction":"1"},
+        {"Name":"targetId","Direction":"1"}
+      ],
+      "MgoIsUnique": false
+    }
+  }
+]

@@ -14,5 +14,36 @@
       ],
       "MgoIsUnique": true
     }
+  },
+  {
+    "IndexName": "workflow_start_mode",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        {"Name": "workflow.startMode", "Direction": "1"},
+        {"Name": "_id", "Direction": "1"}
+      ],
+      "MgoIsUnique": false
+    }
+  },
+  {
+    "IndexName": "legacy_task_start_mode",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        {"Name": "legacyTaskWorkflow.startMode", "Direction": "1"},
+        {"Name": "_id", "Direction": "1"}
+      ],
+      "MgoIsUnique": false
+    }
+  },
+  {
+    "IndexName": "deleted_by_time",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        {"Name": "deletedBy", "Direction": "1"},
+        {"Name": "deletedAt", "Direction": "-1"},
+        {"Name": "_id", "Direction": "1"}
+      ],
+      "MgoIsUnique": false
+    }
   }
 ]

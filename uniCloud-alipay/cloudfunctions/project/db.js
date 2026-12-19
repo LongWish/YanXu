@@ -2,6 +2,7 @@ const { createHash } = require('crypto')
 
 const db = uniCloud.database()
 const command = db.command
+const restoreWindow = 30 * 24 * 60 * 60 * 1000
 
 class BusinessError extends Error {
   constructor(code, message, data) {
@@ -77,9 +78,19 @@ function activeMemberStatus() {
   return command.or(command.eq('active'), command.exists(false))
 }
 
+function activeRecord() {
+  return command.or(command.exists(false), command.eq(null))
+}
+
+function requireActiveProject(project) {
+  ensure(project, 'NOT_FOUND', '项目不存在')
+  ensure(!project.deletedAt, 'PROJECT_DELETED', '项目已删除')
+}
+
 async function member(source, projectId, uid, roles) {
   const row = await getDoc(source, 'project_members', identifier(projectId, uid))
   ensure(isActiveMember(row) && (!roles || roles.includes(row.role)), 'FORBIDDEN', '没有此项目的操作权限')
+  if (source === db) requireActiveProject(await getDoc(source, 'projects', projectId))
   return row
 }
 
@@ -103,10 +114,11 @@ async function inTransaction(operation) {
 }
 
 // All project writes share one transactional revision, including task and role changes.
-async function projectWrite(projectId, operation) {
+async function projectWrite(projectId, operation, { includeDeleted = false } = {}) {
   return inTransaction(async transaction => {
     const project = await getDoc(transaction, 'projects', projectId)
-    ensure(project, 'NOT_FOUND', '项目不存在')
+    if (includeDeleted) ensure(project, 'NOT_FOUND', '项目不存在')
+    else requireActiveProject(project)
     const revision = project.revision + 1
     await transaction.collection('projects').doc(projectId).update({ revision })
     return operation(transaction, { ...project, revision })
@@ -114,6 +126,6 @@ async function projectWrite(projectId, operation) {
 }
 
 module.exports = {
-  BusinessError, activeMemberStatus, all, command, db, ensure, getDoc, hash, identifier, idList,
-  inTransaction, isActiveMember, member, page, projectWrite, requiredText, timestamp
+  BusinessError, activeMemberStatus, activeRecord, all, command, db, ensure, getDoc, hash, identifier, idList,
+  inTransaction, isActiveMember, member, page, projectWrite, requireActiveProject, requiredText, restoreWindow, timestamp
 }

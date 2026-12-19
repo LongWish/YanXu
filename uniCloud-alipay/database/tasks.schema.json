@@ -12,7 +12,10 @@
     "reviewerUids": {"bsonType":"array","items":{"bsonType":"string"}},
     "dueAt": {"bsonType":["timestamp","null"]},
     "plannedStartAt": {"bsonType":["timestamp","null"]},
+    "startMode": {"bsonType":"string","enum":["manual","automatic"]},
+    "reviewMode": {"bsonType":"string","enum":["manual","executor"]},
     "deliverable": {"bsonType":"string"},
+    "requireDeliveryMaterials": {"bsonType":"bool"},
     "acceptanceCriteria": {"bsonType":"string"},
     "prerequisiteIds": {"bsonType":"array","items":{"bsonType":"string"}},
     "status": {"bsonType":"string","enum":["draft","not_started","in_progress","pending_review","changes_requested","approved","recheck"]},
@@ -24,6 +27,10 @@
     "progressNote": {"bsonType":"string"},
     "progressUpdatedAt": {"bsonType":"timestamp"},
     "currentSubmissionId": {"bsonType":["string","null"]},
-    "pendingSince": {"bsonType":["timestamp","null"]}
+    "pendingSince": {"bsonType":["timestamp","null"]},
+    "deletedAt": {"bsonType":["timestamp","null"]},
+    "deletedBy": {"bsonType":["string","null"]},
+    "detachedSuccessorIds": {"bsonType":"array","items":{"bsonType":"string"}},
+    "purgeJobId": {"bsonType":"string"}
   }
 }

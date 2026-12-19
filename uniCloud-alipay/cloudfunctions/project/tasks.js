@@ -1,7 +1,11 @@
 const {
-  all, command, db, ensure, getDoc, hash, identifier, idList, member, page, projectWrite,
-  isActiveMember, requiredText, timestamp
+  activeRecord, all, command, db, ensure, getDoc, hash, identifier, idList, member, page, projectWrite,
+  isActiveMember, requireActiveProject, requiredText, restoreWindow, timestamp
 } = require('./db')
+const { consumeUploads, createAttachmentMethods, requireAttachmentCount, submissionAttachmentViews } = require('./attachments')
+const { canStartAutomatically, checkTaskWorkflow, taskModes, taskWorkflow, taskWorkflowFields, taskWorkflowInput,
+  workflowOf } = require('./workflow')
+const { requireReusableTarget } = require('./deletion-jobs')
 
 const managers = ['owner', 'admin']
 const activeStates = ['not_started', 'in_progress', 'changes_requested']
@@ -11,7 +15,7 @@ const day = 86400000
 const beijingOffset = 8 * 3600000
 
 function graphOf(projectId) {
-  return all('tasks', { projectId }).then(rows => new Map(rows.map(row => [row._id, row])))
+  return all('tasks', { projectId, deletedAt: activeRecord() }).then(rows => new Map(rows.map(row => [row._id, row])))
 }
 
 async function loadPrerequisites(tasks) {
@@ -25,7 +29,7 @@ async function loadPrerequisites(tasks) {
   for (let offset = 0; offset < ids.length; offset += batchSize) {
     const batch = ids.slice(offset, offset + batchSize)
     const { data } = await db.collection('tasks')
-      .where({ _id: command.in(batch), projectId: command.in(projectIds) })
+      .where({ _id: command.in(batch), projectId: command.in(projectIds), deletedAt: activeRecord() })
       .field({ _id: true, projectId: true, status: true })
       .limit(batch.length)
       .get()
@@ -37,7 +41,7 @@ async function loadPrerequisites(tasks) {
 function waitingOn(task, graph) {
   return task.prerequisiteIds.filter(id => {
     const prerequisite = graph.get(id)
-    return !prerequisite || prerequisite.projectId !== task.projectId || prerequisite.status !== 'approved'
+    return !prerequisite || prerequisite.deletedAt || prerequisite.projectId !== task.projectId || prerequisite.status !== 'approved'
   })
 }
 
@@ -45,16 +49,18 @@ function hasBlockingPrerequisites(task) {
   return activeStates.includes(task.status) || reviewStates.includes(task.status)
 }
 
-function taskView(task, graph, now = Date.now()) {
+function taskView(project, task, graph, now = Date.now()) {
   const waiting = hasBlockingPrerequisites(task) ? waitingOn(task, graph) : []
   let status = task.status
   if (status === 'not_started') {
     status = waiting.length ? 'waiting' : task.plannedStartAt > now ? 'scheduled' : 'ready'
   }
-  const { _id, createFingerprint, ...fields } = task
+  const { _id, createFingerprint, deletedAt, deletedBy, detachedSuccessorIds, ...fields } = task
   const reviewerUids = configuredReviewerUids(task)
   return {
     ...fields,
+    ...taskWorkflow(project, task),
+    requireDeliveryMaterials: task.requireDeliveryMaterials !== false,
     reviewerUids,
     reviewerUid: reviewerUids.length === 1 ? reviewerUids[0] : null,
     taskId: _id,
@@ -98,6 +104,8 @@ async function transactionPrerequisites(transaction, ids, graph = new Map()) {
 }
 
 async function notify(transaction, task, recipientUid, type, revision, submissionId) {
+  const project = await getDoc(transaction, 'projects', task.projectId)
+  if (workflowOf(project).notificationMode === 'off') return
   const eventKey = [task._id, type, revision].join(':')
   const record = {
     _id: identifier(recipientUid, eventKey),
@@ -115,19 +123,19 @@ async function notifyReassignment(transaction, task, assigneeUid, revision) {
   }
 }
 
-function readTask(source, taskId) {
+function readTask(source, taskId, includeDeleted = false) {
   return getDoc(source, 'tasks', taskId).then(task => {
-    ensure(task, 'NOT_FOUND', '任务不存在')
+    ensure(task && (includeDeleted || !task.deletedAt), 'NOT_FOUND', '任务不存在或已删除')
     return task
   })
 }
 
-async function taskWrite(uid, input, operation) {
+async function taskWrite(uid, input, operation, { includeDeleted = false } = {}) {
   const taskId = requiredText(input.taskId, '任务 ID', 128)
-  const initial = await readTask(db, taskId)
+  const initial = await readTask(db, taskId, includeDeleted)
   await member(db, initial.projectId, uid)
   return projectWrite(initial.projectId, async (transaction, project) => {
-    const task = await readTask(transaction, taskId)
+    const task = await readTask(transaction, taskId, includeDeleted)
     const actor = await member(transaction, task.projectId, uid)
     return operation(transaction, project, task, actor)
   })
@@ -144,6 +152,11 @@ function requireManager(actor) {
 function draftText(value, field, maxLength) {
   if (value == null || (typeof value === 'string' && !value.trim())) return ''
   return requiredText(value, field, maxLength)
+}
+
+function deliveryRequirement(value) {
+  ensure(typeof value === 'boolean', 'INVALID_INPUT', '交付材料设置需为布尔值')
+  return value
 }
 
 function checkDeadline(dueAt, project) {
@@ -201,7 +214,7 @@ function reviewAvailability(uid, task, submission, reviewerUids, blockingTaskIds
 }
 
 function checkPrerequisites(ids, graph, projectId, draft) {
-  ensure(ids.every(id => graph.get(id)?.projectId === projectId),
+  ensure(ids.every(id => graph.get(id)?.projectId === projectId && !graph.get(id).deletedAt),
     'INVALID_INPUT', '前置任务必须属于同一项目')
   if (!draft) {
     const blockingTaskIds = ids.filter(id => graph.get(id).status === 'draft')
@@ -215,9 +228,84 @@ async function patchTask(transaction, task, fields) {
   return { ...task, ...patch }
 }
 
+async function startAutomatically(transaction, project, task, graph, now = Date.now()) {
+  if (!canStartAutomatically(project, task, graph, now)) return task
+  const assignee = await getDoc(transaction, 'project_members', identifier(task.projectId, task.assigneeUid))
+  if (!isActiveMember(assignee)) return task
+  const updated = await patchTask(transaction, task, { status: 'in_progress', startedAt: now })
+  await notify(transaction, updated, updated.assigneeUid, 'task_auto_started', project.revision)
+  return updated
+}
+
+async function advanceSuccessors(transaction, project, completed) {
+  const successors = await all('tasks', {
+    projectId: completed.projectId, deletedAt: activeRecord(), status: 'not_started', prerequisiteIds: completed._id
+  })
+  const graph = new Map([[completed._id, completed]])
+  for (const { _id } of successors) {
+    const next = await getDoc(transaction, 'tasks', _id)
+    if (!next || next.deletedAt || next.projectId !== completed.projectId || next.status !== 'not_started' ||
+        !next.prerequisiteIds.includes(completed._id)) continue
+    await transactionPrerequisites(transaction, next.prerequisiteIds, graph)
+    if (taskWorkflow(project, next).startMode === 'automatic') await startAutomatically(transaction, project, next, graph)
+    else if (!waitingOn(next, graph).length) {
+      await notify(transaction, next, next.assigneeUid, 'task_unlocked', project.revision)
+    }
+  }
+}
+
+async function runTaskAutomation(now = Date.now()) {
+  const pending = { deletedAt: activeRecord(), status: 'not_started',
+    plannedStartAt: command.or(command.exists(false), command.eq(null), command.lte(now)) }
+  const [explicitTasks, automaticDefaults, legacyAutomatic] = await Promise.all([
+    all('tasks', { ...pending, startMode: 'automatic' }),
+    all('projects', { deletedAt: activeRecord(), 'workflow.startMode': 'automatic', legacyTaskWorkflow: command.exists(false) }),
+    all('projects', { deletedAt: activeRecord(), 'legacyTaskWorkflow.startMode': 'automatic' })
+  ])
+  const legacyProjects = new Map([...automaticDefaults, ...legacyAutomatic].map(project => [project._id, project]))
+  const explicitByProject = new Map()
+  for (const task of explicitTasks) {
+    if (!explicitByProject.has(task.projectId)) explicitByProject.set(task.projectId, [])
+    explicitByProject.get(task.projectId).push(task)
+  }
+  const projectIds = new Set([...explicitByProject.keys(), ...legacyProjects.keys()])
+  let started = 0
+  let failed = 0
+  for (const projectId of projectIds) {
+    try {
+      const project = legacyProjects.get(projectId) ?? await getDoc(db, 'projects', projectId)
+      if (!project || project.deletedAt) continue
+      const legacyTasks = legacyProjects.has(projectId)
+        ? await all('tasks', { ...pending, projectId, startMode: command.exists(false) }) : []
+      const tasks = [...(explicitByProject.get(projectId) ?? []), ...legacyTasks]
+      const prerequisites = await loadPrerequisites(tasks)
+      const candidates = tasks.filter(task => canStartAutomatically(project, task, prerequisites, now)).slice(0, 20)
+      if (!candidates.length) continue
+      started += await projectWrite(projectId, async (transaction, current) => {
+        if (current.deletedAt) return 0
+        let count = 0
+        for (const { _id } of candidates) {
+          const task = await getDoc(transaction, 'tasks', _id)
+          if (!task || task.projectId !== current._id) continue
+          const graph = await transactionPrerequisites(transaction, task.prerequisiteIds)
+          const result = await startAutomatically(transaction, current, task, graph, now)
+          if (result !== task) count++
+        }
+        return count
+      }, { includeDeleted: true })
+    } catch (error) {
+      if (error.code === 'NOT_FOUND') continue
+      failed++
+      console.error('YanXu workflow start retry', projectId, error.errCode || error.code || error.name)
+    }
+  }
+  return { started, failed }
+}
+
 function submissionView(row) {
-  const { _id, requestId, statusBeforeSubmission, ...fields } = row
-  return { ...fields, submissionId: _id }
+  const { _id, requestId, statusBeforeSubmission, attachments, attachmentRemovals, ...fields } = row
+  return { ...fields, completionMode: row.completionMode ?? 'manual',
+    attachments: submissionAttachmentViews({ attachments, attachmentRemovals }), submissionId: _id }
 }
 
 function statusAfterWithdrawal(submission) {
@@ -302,8 +390,8 @@ function reviewChangePlan(project, revision, task, graph, actor, change) {
   const requiresOwner = recheckPolicy === 'owner_confirmation'
   const now = Date.now()
   const impacts = [task, ...affected].map(row => {
-    const previous = taskView(row, graph, now)
-    const after = taskView(projected.get(row._id), projected, now)
+    const previous = taskView(project, row, graph, now)
+    const after = taskView(project, projected.get(row._id), projected, now)
     return {
       taskId: row._id, title: row.title, submissionId: row.currentSubmissionId ?? null,
       fromStatus: previous.status, toStatus: after.status, blockingTaskIds: after.blockingTaskIds
@@ -322,12 +410,167 @@ async function requirePrerequisites(transaction, task) {
   return graph
 }
 
+async function requireSubmissionReady(transaction, task, uid) {
+  requireAssignee(task, uid)
+  ensure(['in_progress', 'changes_requested'].includes(task.status), 'TASK_LOCKED', '当前状态无法提交成果')
+  await requirePrerequisites(transaction, task)
+}
+
+function deletedTaskView(task) {
+  return { taskId: task._id, title: task.title, version: task.version, status: task.status,
+    deletedAt: task.deletedAt, deletedBy: task.deletedBy, restoreUntil: task.deletedAt + restoreWindow,
+    detachedSuccessorIds: task.detachedSuccessorIds ?? [], purgeJobId: task.purgeJobId ?? null }
+}
+
+function removalImpact(task, graph, action) {
+  const withdrawing = action === 'withdraw_publication'
+  const successors = Array.from(graph.values()).filter(row => row.prerequisiteIds.includes(task._id) &&
+    (!withdrawing || row.status !== 'draft'))
+  const describe = ({ _id, title, status }) => ({ taskId: _id, title, status })
+  const blocked = successors.filter(row => !['draft', 'not_started'].includes(row.status))
+  const taskLocked = withdrawing && (task.status !== 'not_started' || task.submissionCount > 0)
+  return { successors: successors.map(describe), blockingTasks: blocked.map(describe), taskLocked }
+}
+
+function removalConfirmation(uid, task, revision, action) {
+  return identifier('task-removal', uid, task._id, task.version, revision, action)
+}
+
+async function removeTask(uid, input, action) {
+  return taskWrite(uid, input, async (transaction, project, task, actor) => {
+    requireManager(actor)
+    ensure(task.version === input.version && project.revision - 1 === input.revision &&
+      input.confirmation === removalConfirmation(uid, task, input.revision, action),
+      'TASK_REMOVAL_STALE', '任务或项目已更新，请重新预览')
+    const graph = await graphOf(task.projectId)
+    const impact = removalImpact(task, graph, action)
+    ensure(!impact.taskLocked, 'TASK_LOCKED', '只有尚未开工的已派发任务可以撤回')
+    ensure(!impact.blockingTasks.length, 'TASK_SUCCESSORS_LOCKED', '存在已开工或进入审核流程的后续任务',
+      { tasks: impact.blockingTasks })
+
+    for (const { taskId } of impact.successors) {
+      const next = await readTask(transaction, taskId)
+      const prerequisites = next.prerequisiteIds.filter(id => id !== task._id)
+      const updated = await patchTask(transaction, next, { prerequisiteIds: prerequisites })
+      if (next.status === 'draft') continue
+      await notify(transaction, updated, updated.assigneeUid, 'dependencies_changed', project.revision)
+      if (taskWorkflow(project, updated).startMode === 'automatic') await startAutomatically(transaction, project, updated, graph)
+      else if (waitingOn(next, graph).length && !waitingOn(updated, graph).length) {
+        await notify(transaction, updated, updated.assigneeUid, 'task_unlocked', project.revision)
+      }
+    }
+
+    if (action === 'withdraw_publication') {
+      const updated = await patchTask(transaction, task, { status: 'draft' })
+      return { ...taskView(project, updated, graph), detachedSuccessorIds: impact.successors.map(row => row.taskId) }
+    }
+    const updated = await patchTask(transaction, task, { deletedAt: Date.now(), deletedBy: uid,
+      detachedSuccessorIds: impact.successors.map(row => row.taskId) })
+    return deletedTaskView(updated)
+  })
+}
+
 function acceptsReview(task, submission) {
-  return submission?.taskId === task._id && (submission.reviewStatus === 'pending' ||
+  return submission?.taskId === task._id && submission.completionMode !== 'executor' && (submission.reviewStatus === 'pending' ||
     (task.status === 'recheck' && submission.reviewStatus === 'approved'))
 }
 
 module.exports = {
+  runTaskAutomation,
+  ...createAttachmentMethods({ taskWrite, readTask, requireSubmissionReady }),
+
+  async previewTaskRemoval(uid, input) {
+    const action = input.action ?? 'delete'
+    ensure(['delete', 'withdraw_publication'].includes(action), 'INVALID_INPUT', '任务操作类型无效')
+    const task = await readTask(db, requiredText(input.taskId, '任务 ID', 128))
+    const actor = await member(db, task.projectId, uid)
+    requireManager(actor)
+    const project = await getDoc(db, 'projects', task.projectId)
+    const graph = await graphOf(task.projectId)
+    ensure(graph.get(task._id)?.version === task.version && !project.deletedAt &&
+      (await getDoc(db, 'projects', task.projectId))?.revision === project.revision,
+    'TASK_REMOVAL_STALE', '任务或项目已更新，请重新预览')
+    const impact = removalImpact(task, graph, action)
+    return { action, taskId: task._id, version: task.version, revision: project.revision,
+      confirmation: removalConfirmation(uid, task, project.revision, action),
+      canConfirm: !impact.taskLocked && !impact.blockingTasks.length, ...impact }
+  },
+
+  async deleteTask(uid, input) {
+    return removeTask(uid, input, 'delete')
+  },
+
+  async withdrawTaskPublication(uid, input) {
+    return removeTask(uid, input, 'withdraw_publication')
+  },
+
+  async listDeletedTasks(uid, input) {
+    const projectId = requiredText(input.projectId, '项目 ID', 128)
+    requireManager(await member(db, projectId, uid))
+    const result = await page('tasks', { projectId, deletedAt: command.gt(0) }, input, [['deletedAt', 'desc']])
+    return { ...result, items: result.items.map(deletedTaskView) }
+  },
+
+  async restoreTask(uid, input) {
+    const reconnect = idList(input.reconnectSuccessorIds ?? [], '恢复的后继连线')
+    return taskWrite(uid, input, async (transaction, project, task, actor) => {
+      requireManager(actor)
+      ensure(task.deletedAt, 'TASK_NOT_DELETED', '任务不在回收站')
+      ensure(!task.purgeJobId, 'PURGE_IN_PROGRESS', '任务正在永久清理')
+      ensure(task.version === input.version, 'VERSION_CONFLICT', '任务已被更新，请刷新')
+      ensure(Date.now() < task.deletedAt + restoreWindow, 'RESTORE_EXPIRED', '任务已超过可恢复期限')
+      const graph = await transactionPrerequisites(transaction, task.prerequisiteIds)
+      const draft = task.status === 'draft'
+      const unavailable = task.prerequisiteIds.filter(id => {
+        const predecessor = graph.get(id)
+        return predecessor?.projectId !== task.projectId || predecessor.deletedAt ||
+          (!draft && predecessor.status === 'draft') || (task.status === 'approved' && predecessor.status !== 'approved')
+      })
+      ensure(!unavailable.length, 'TASK_RESTORE_PREREQUISITES', '请先恢复可用的前置任务', { taskIds: unavailable })
+
+      const fields = { deletedAt: null, deletedBy: null, detachedSuccessorIds: [] }
+      if (!draft && task.status !== 'approved') {
+        const assigneeUid = input.assigneeUid === undefined ? task.assigneeUid
+          : requiredText(input.assigneeUid, '任务执行人', 128)
+        const assignee = await getDoc(transaction, 'project_members', identifier(task.projectId, assigneeUid))
+        ensure(isActiveMember(assignee), 'TASK_RESTORE_ASSIGNEE', '任务执行人已离组，请指定当前成员')
+        if (configuredReviewerUids(task).includes(assigneeUid)) {
+          const submission = reviewStates.includes(task.status) && task.currentSubmissionId
+            ? await getDoc(transaction, 'task_submissions', task.currentSubmissionId) : null
+          ensure(taskWorkflow(project, task).reviewMode === 'executor' && !acceptsReview(task, submission),
+            'INVALID_INPUT', '任务执行人须回避审核')
+        }
+        fields.assigneeUid = assigneeUid
+        fields.dueAt = input.dueAt === undefined ? task.dueAt : timestamp(input.dueAt)
+        checkDeadline(fields.dueAt, project)
+        checkSchedule(task.plannedStartAt, fields.dueAt)
+      } else {
+        ensure(input.assigneeUid === undefined && input.dueAt === undefined, 'INVALID_INPUT', '请在恢复后通过任务设置编辑')
+        if (!draft) checkDeadline(task.dueAt, project)
+      }
+      const updated = await patchTask(transaction, task, fields)
+      const detachedSuccessorIds = task.detachedSuccessorIds ?? []
+      if (reconnect.length) {
+        const activeGraph = await graphOf(task.projectId)
+        activeGraph.set(task._id, updated)
+        for (const id of reconnect) {
+          const next = activeGraph.get(id)
+          ensure(detachedSuccessorIds.includes(id) && next && ['draft', 'not_started'].includes(next.status) &&
+            (!draft || next.status === 'draft'), 'TASK_RESTORE_SUCCESSOR', '无法恢复此后继连线', { taskId: id })
+          dependencies([task._id], activeGraph, id)
+          const restored = await patchTask(transaction, next, { prerequisiteIds: [...next.prerequisiteIds, task._id] })
+          activeGraph.set(id, restored)
+          if (next.status !== 'draft') {
+            await notify(transaction, restored, restored.assigneeUid, 'dependencies_changed', project.revision)
+          }
+        }
+      }
+      if (updated.assigneeUid !== task.assigneeUid) await notifyReassignment(transaction, task, updated.assigneeUid, project.revision)
+      const restored = await startAutomatically(transaction, project, updated, graph)
+      return { ...taskView(project, restored, graph), detachedSuccessorIds: detachedSuccessorIds.filter(id => !reconnect.includes(id)) }
+    }, { includeDeleted: true })
+  },
+
   async createTask(uid, input) {
     const projectId = requiredText(input.projectId, '项目 ID', 128)
     const requestId = input.requestId === undefined ? null : requiredText(input.requestId, '请求标识', 128)
@@ -335,13 +578,16 @@ module.exports = {
     const draft = input.draft === true
     const text = draft ? draftText : requiredText
     const dueAt = draft && input.dueAt == null ? null : timestamp(input.dueAt)
-    const assigneeUid = text(input.assigneeUid, '任务执行人', 128) || null
+    const assigneeUid = draft || input.assigneeUid === undefined
+      ? draftText(input.assigneeUid, '任务执行人', 128) || null : text(input.assigneeUid, '任务执行人', 128)
     const fields = {
       title: requiredText(input.title, '任务名称', 200),
       deliverable: text(input.deliverable, '交付物', 4000),
-      acceptanceCriteria: text(input.acceptanceCriteria, '验收要求', 4000)
+      acceptanceCriteria: text(input.acceptanceCriteria, '验收要求', 4000),
+      ...taskWorkflowInput(input)
     }
     if (input.plannedStartAt !== undefined) fields.plannedStartAt = plannedStart(input.plannedStartAt)
+    if (input.requireDeliveryMaterials !== undefined) fields.requireDeliveryMaterials = deliveryRequirement(input.requireDeliveryMaterials)
     const reviewerUids = reviewerInput(input)
     const prerequisiteIds = idList(input.prerequisiteIds ?? [], '前置任务')
     const taskId = requestId && identifier('createTask', projectId, uid, requestId)
@@ -356,14 +602,20 @@ module.exports = {
       if (taskId) {
         const existing = await getDoc(transaction, 'tasks', taskId)
         if (existing) {
+          ensure(!existing.deletedAt, 'TASK_DELETED', '任务已删除，请从回收站恢复')
           ensure(existing.createFingerprint === createFingerprint,
             'REQUEST_CONFLICT', '请求标识已用于其他任务内容')
-          return taskView(existing, await transactionPrerequisites(transaction, existing.prerequisiteIds))
+          return taskView(project, existing, await transactionPrerequisites(transaction, existing.prerequisiteIds))
         }
+        await requireReusableTarget('task', taskId)
       }
-      if (assigneeUid) await member(transaction, projectId, assigneeUid)
+      const workflow = taskModes({ ...workflowOf(project), ...fields })
+      checkTaskWorkflow(project, workflow)
+      const effectiveAssignee = assigneeUid ?? (workflowOf(project).preset === 'personal' ? uid : null)
+      if (!draft) requiredText(effectiveAssignee, '任务执行人', 128)
+      if (effectiveAssignee) await member(transaction, projectId, effectiveAssignee)
       checkSchedule(fields.plannedStartAt, dueAt)
-      await checkReviewers(transaction, projectId, reviewerUids ?? [], assigneeUid)
+      await checkReviewers(transaction, projectId, reviewerUids ?? [], workflow.reviewMode === 'manual' ? effectiveAssignee : null)
       if (!draft) checkDeadline(dueAt, project)
       ensure(!taskId || !prerequisiteIds.includes(taskId), 'DEPENDENCY_CYCLE', '任务不能依赖自身',
         taskId && { cycle: [taskId, taskId] })
@@ -371,13 +623,13 @@ module.exports = {
       checkPrerequisites(prerequisiteIds, graph, projectId, draft)
       const task = {
         ...(taskId ? { _id: taskId, createFingerprint } : {}),
-        ...fields, projectId, assigneeUid, dueAt, prerequisiteIds, reviewerUids: reviewerUids ?? [],
+        ...fields, ...workflow, projectId, assigneeUid: effectiveAssignee, dueAt, prerequisiteIds, reviewerUids: reviewerUids ?? [],
         status: draft ? 'draft' : 'not_started', version: 1, submissionCount: 0, updatedAt: Date.now()
       }
       const { id } = await transaction.collection('tasks').add(task)
       task._id = taskId || id
-      if (!draft) await notify(transaction, task, assigneeUid, 'task_assigned', project.revision)
-      return taskView(task, graph)
+      if (!draft) await notify(transaction, task, effectiveAssignee, 'task_assigned', project.revision)
+      return taskView(project, await startAutomatically(transaction, project, task, graph), graph)
     })
   },
 
@@ -389,14 +641,16 @@ module.exports = {
       await member(transaction, task.projectId, requiredText(task.assigneeUid, '任务执行人', 128))
       checkDeadline(timestamp(task.dueAt), project)
       checkSchedule(task.plannedStartAt, task.dueAt)
-      await checkReviewers(transaction, task.projectId, configuredReviewerUids(task), task.assigneeUid)
+      if (taskWorkflow(project, task).reviewMode === 'manual') {
+        await checkReviewers(transaction, task.projectId, configuredReviewerUids(task), task.assigneeUid)
+      }
       requiredText(task.deliverable, '交付物', 4000)
       requiredText(task.acceptanceCriteria, '验收要求', 4000)
       const graph = await transactionPrerequisites(transaction, task.prerequisiteIds)
       checkPrerequisites(task.prerequisiteIds, graph, task.projectId, false)
       const updated = await patchTask(transaction, task, { status: 'not_started' })
       await notify(transaction, updated, updated.assigneeUid, 'task_assigned', project.revision)
-      return taskView(updated, graph)
+      return taskView(project, await startAutomatically(transaction, project, updated, graph), graph)
     })
   },
 
@@ -407,21 +661,28 @@ module.exports = {
       const draft = task.status === 'draft'
       const changes = input.changes
       const editable = ['assigneeUid', 'dueAt', 'deliverable', 'acceptanceCriteria', 'prerequisiteIds',
-        'plannedStartAt', ...reviewerFields]
+        'plannedStartAt', 'requireDeliveryMaterials', ...reviewerFields, ...taskWorkflowFields]
       if (draft) editable.push('title')
       ensure(changes && typeof changes === 'object' && !Array.isArray(changes) &&
         Object.keys(changes).length > 0 && Object.keys(changes).every(key => editable.includes(key)),
       'INVALID_INPUT', '任务计划字段不正确')
       const keys = Object.keys(changes)
+      const reviewAndWorkflow = [...reviewerFields, ...taskWorkflowFields]
       if (reviewStates.includes(task.status)) {
-        ensure(keys.every(key => reviewerFields.includes(key)), 'TASK_LOCKED', '待审核任务只允许调整审核人')
+        ensure(keys.every(key => reviewAndWorkflow.includes(key)), 'TASK_LOCKED', '待审核任务只允许调整审核人或推进方式')
+      } else if (task.status === 'approved') {
+        ensure(keys.every(key => taskWorkflowFields.includes(key)), 'TASK_LOCKED', '已通过任务只允许调整推进方式')
+      } else if (activeStates.includes(task.status) && task.status !== 'not_started') {
+        const allowed = ['dueAt', 'requireDeliveryMaterials', ...reviewAndWorkflow]
+        ensure(keys.every(key => allowed.includes(key)), 'TASK_LOCKED', '已开始的任务只允许延期、调整交付材料、审核人或推进方式')
       } else {
-        ensure(draft || activeStates.includes(task.status), 'TASK_LOCKED', '当前状态下任务计划已锁定')
-        ensure(draft || task.status === 'not_started' || keys.every(key => key === 'dueAt' || reviewerFields.includes(key)),
-          'TASK_LOCKED', '已开始的任务只允许延期或调整审核人')
+        ensure(draft || task.status === 'not_started', 'TASK_LOCKED', '当前状态下任务计划已锁定')
       }
 
-      const fields = {}
+      const fields = taskWorkflowInput(changes)
+      const workflow = taskWorkflow(project, { ...task, ...fields })
+      checkTaskWorkflow(project, workflow)
+      if ('requireDeliveryMaterials' in changes) fields.requireDeliveryMaterials = deliveryRequirement(changes.requireDeliveryMaterials)
       // The transaction has fenced project writes before this cross-document graph query.
       const graph = 'prerequisiteIds' in changes ? await graphOf(task.projectId)
         : await transactionPrerequisites(transaction, hasBlockingPrerequisites(task) ? task.prerequisiteIds : [])
@@ -449,11 +710,14 @@ module.exports = {
         fields.reviewerUids = reviewerUids
         const pending = reviewerUids.length && reviewStates.includes(task.status)
           ? await getDoc(transaction, 'task_submissions', task.currentSubmissionId) : null
+        const submittedForReview = pending && pending.completionMode !== 'executor'
+        const assignee = 'assigneeUid' in fields ? fields.assigneeUid : task.assigneeUid
         await checkReviewers(transaction, task.projectId, reviewerUids,
-          'assigneeUid' in fields ? fields.assigneeUid : task.assigneeUid, pending?.submittedBy)
-      } else if ('assigneeUid' in fields && fields.assigneeUid) {
-        const assignedReviewers = configuredReviewerUids(task)
-        ensure(!assignedReviewers.includes(fields.assigneeUid), 'INVALID_INPUT', '请同时调整审核人，任务执行人须回避审核')
+          workflow.reviewMode === 'manual' || submittedForReview ? assignee : null,
+          submittedForReview ? pending.submittedBy : null)
+      } else if (workflow.reviewMode === 'manual' && ('assigneeUid' in fields || fields.reviewMode === 'manual')) {
+        const assignee = 'assigneeUid' in fields ? fields.assigneeUid : task.assigneeUid
+        ensure(!configuredReviewerUids(task).includes(assignee), 'INVALID_INPUT', '请同时调整审核人，任务执行人须回避审核')
       }
       const text = draft ? draftText : requiredText
       for (const field of ['deliverable', 'acceptanceCriteria']) {
@@ -464,18 +728,18 @@ module.exports = {
         checkPrerequisites(fields.prerequisiteIds, graph, task.projectId, draft)
       }
       const updated = await patchTask(transaction, task, fields)
-      if (draft) return taskView(updated, graph)
+      if (draft) return taskView(project, updated, graph)
       await notifyReassignment(transaction, task, updated.assigneeUid, project.revision)
       if (updated.dueAt !== task.dueAt) {
         await notify(transaction, updated, updated.assigneeUid, 'deadline_changed', project.revision)
       }
       if (JSON.stringify(updated.prerequisiteIds) !== JSON.stringify(task.prerequisiteIds)) {
         await notify(transaction, updated, updated.assigneeUid, 'dependencies_changed', project.revision)
-        if (waitingOn(task, graph).length > 0 && waitingOn(updated, graph).length === 0) {
+        if (workflow.startMode !== 'automatic' && waitingOn(task, graph).length > 0 && waitingOn(updated, graph).length === 0) {
           await notify(transaction, updated, updated.assigneeUid, 'task_unlocked', project.revision)
         }
       }
-      return taskView(updated, graph)
+      return taskView(project, await startAutomatically(transaction, project, updated, graph), graph)
     })
   },
 
@@ -544,11 +808,12 @@ module.exports = {
       ensure(activeStates.includes(task.status), 'TASK_LOCKED', '待审核的任务请先完成审核，已通过的任务保留原执行人')
       await member(transaction, task.projectId, assigneeUid)
       ensure(assigneeUid !== task.assigneeUid, 'INVALID_INPUT', '请选择另一位在组成员')
-      ensure(!configuredReviewerUids(task).includes(assigneeUid), 'INVALID_INPUT', '请先调整审核人，任务执行人须回避审核')
+      ensure(taskWorkflow(project, task).reviewMode === 'executor' || !configuredReviewerUids(task).includes(assigneeUid),
+        'INVALID_INPUT', '请先调整审核人，任务执行人须回避审核')
       const prerequisites = await transactionPrerequisites(transaction, task.prerequisiteIds)
       const updated = await patchTask(transaction, task, { assigneeUid })
       await notifyReassignment(transaction, task, assigneeUid, project.revision)
-      return taskView(updated, prerequisites)
+      return taskView(project, updated, prerequisites)
     })
   },
 
@@ -561,25 +826,25 @@ module.exports = {
     ensure(Number.isSafeInteger(offset) && offset >= 0 &&
       Number.isSafeInteger(limit) && limit >= 1 && limit <= 100, 'INVALID_INPUT', '分页参数不正确')
     const project = await getDoc(db, 'projects', projectId)
-    ensure(project, 'NOT_FOUND', '项目不存在')
+    requireActiveProject(project)
     const verifyRevision = current => ensure(current === project.revision,
       'TASK_LIST_CHANGED', '项目任务已更新，请重新读取列表')
     if (revision !== undefined) verifyRevision(revision)
     const now = Date.now()
     if (!status && overdue !== true) {
-      const filter = { projectId, ...(assigneeUid ? { assigneeUid } : {}) }
+      const filter = { projectId, deletedAt: activeRecord(), ...(assigneeUid ? { assigneeUid } : {}) }
       if (!includeDrafts) filter.status = command.neq('draft')
       const result = await page('tasks', filter,
         { offset, limit }, [['dueAt', 'asc']])
       const prerequisites = await loadPrerequisites(result.items)
       verifyRevision((await getDoc(db, 'projects', projectId))?.revision)
-      return { ...result, revision: project.revision, items: result.items.map(task => taskView(task, prerequisites, now)) }
+      return { ...result, revision: project.revision, items: result.items.map(task => taskView(project, task, prerequisites, now)) }
     }
     const graph = await graphOf(projectId)
     const tasks = Array.from(graph.values())
       .filter(task => includeDrafts || task.status !== 'draft')
       .filter(task => !assigneeUid || task.assigneeUid === assigneeUid)
-      .map(task => taskView(task, graph, now))
+      .map(task => taskView(project, task, graph, now))
       .filter(task => (!status || status === task.status) && (overdue !== true || task.overdue))
       .sort((a, b) => a.dueAt - b.dueAt || a.taskId.localeCompare(b.taskId))
     verifyRevision((await getDoc(db, 'projects', projectId))?.revision)
@@ -596,6 +861,7 @@ module.exports = {
     const now = Date.now()
     const filter = {
       assigneeUid: uid,
+      deletedAt: activeRecord(),
       status: command.in(view === 'pending_review' ? reviewStates : activeStates)
     }
     if (projectId !== undefined) {
@@ -615,17 +881,18 @@ module.exports = {
     const result = await page('tasks', filter, input, [['dueAt', 'asc']])
     const projectIds = [...new Set(result.items.map(task => task.projectId))]
     const projects = new Map(await Promise.all(projectIds.map(async id => {
-      await member(db, id, uid)
-      const project = await getDoc(db, 'projects', id)
-      ensure(project, 'NOT_FOUND', '项目不存在')
-      return [id, project.name]
+      const [project, relationship] = await Promise.all([
+        getDoc(db, 'projects', id), getDoc(db, 'project_members', identifier(id, uid))
+      ])
+      return [id, project && !project.deletedAt && isActiveMember(relationship) ? project : null]
     })))
-    const prerequisites = await loadPrerequisites(result.items)
+    const visible = result.items.filter(task => projects.get(task.projectId))
+    const prerequisites = await loadPrerequisites(visible)
     return {
       ...result,
-      items: result.items.map(task => ({
-        ...taskView(task, prerequisites, now),
-        projectName: projects.get(task.projectId)
+      items: visible.map(task => ({
+        ...taskView(projects.get(task.projectId), task, prerequisites, now),
+        projectName: projects.get(task.projectId).name
       }))
     }
   },
@@ -634,9 +901,15 @@ module.exports = {
     const task = await readTask(db, requiredText(input.taskId, '任务 ID', 128))
     const actor = await member(db, task.projectId, uid)
     if (task.status === 'draft') requireManager(actor)
-    const view = taskView(task, await loadPrerequisites([task]))
-    if (!reviewStates.includes(task.status) || !managers.includes(actor.role)) return view
+    const project = await getDoc(db, 'projects', task.projectId)
+    requireActiveProject(project)
+    const view = taskView(project, task, await loadPrerequisites([task]))
+    if (!reviewStates.includes(task.status)) return view
     const submission = await getDoc(db, 'task_submissions', task.currentSubmissionId)
+    if (task.status === 'recheck' && submission?.completionMode === 'executor') {
+      return { ...view, canReview: false, canConfirmRecheck: task.assigneeUid === uid && !view.blockingTaskIds.length }
+    }
+    if (!managers.includes(actor.role)) return view
     const reviewerUids = await effectiveReviewerUids(db, task, submission?.submittedBy)
     return { ...view, ...reviewAvailability(uid, task, submission, reviewerUids, view.blockingTaskIds) }
   },
@@ -645,11 +918,12 @@ module.exports = {
     return taskWrite(uid, input, async (transaction, project, task) => {
       requireAssignee(task, uid)
       ensure(task.status === 'not_started', 'TASK_LOCKED', '当前状态无法开始任务')
+      ensure(taskWorkflow(project, task).startMode === 'manual', 'AUTO_START_ENABLED', '此任务满足条件后由系统自动开工')
       const prerequisites = await requirePrerequisites(transaction, task)
       const now = Date.now()
       ensure(!(task.plannedStartAt > now), 'START_TIME_PENDING', '尚未到计划开始时间', { plannedStartAt: task.plannedStartAt })
       const updated = await patchTask(transaction, task, { status: 'in_progress', startedAt: now })
-      return taskView(updated, prerequisites)
+      return taskView(project, updated, prerequisites)
     })
   },
 
@@ -659,39 +933,54 @@ module.exports = {
       requireAssignee(task, uid)
       ensure(['in_progress', 'changes_requested'].includes(task.status), 'TASK_LOCKED', '当前状态无法更新进展')
       const updated = await patchTask(transaction, task, { progressNote, progressUpdatedAt: Date.now() })
-      return taskView(updated, await transactionPrerequisites(transaction, task.prerequisiteIds))
+      return taskView(project, updated, await transactionPrerequisites(transaction, task.prerequisiteIds))
     })
   },
 
   async submitTask(uid, input) {
     const requestId = requiredText(input.requestId, '请求标识', 128)
     const summary = requiredText(input.summary, '成果说明', 4000)
-    const url = requiredText(input.url, '成果链接', 2048)
-    let parsed
-    try { parsed = new URL(url) } catch (_) {}
-    ensure(parsed && ['http:', 'https:'].includes(parsed.protocol) && !parsed.username && !parsed.password,
-      'INVALID_INPUT', '成果链接需为 HTTP 或 HTTPS 地址')
+    const uploadIds = input.uploadIds === undefined ? [] : idList(input.uploadIds, '成果附件').sort()
+    const url = input.url === undefined || (typeof input.url === 'string' && !input.url.trim()) ? ''
+      : requiredText(input.url, '成果链接', 2048)
+    if (url) {
+      let parsed
+      try { parsed = new URL(url) } catch (_) {}
+      ensure(parsed && ['http:', 'https:'].includes(parsed.protocol) && !parsed.username && !parsed.password,
+        'INVALID_INPUT', '成果链接需为 HTTP 或 HTTPS 地址')
+    }
     return taskWrite(uid, input, async (transaction, project, task) => {
       requireAssignee(task, uid)
       const _id = identifier(task._id, requestId)
       const existing = await getDoc(transaction, 'task_submissions', _id)
       if (existing) {
-        ensure(existing.submittedBy === uid && existing.summary === summary && existing.url === url,
+        const previousIds = (existing.attachments ?? []).map(item => item.attachmentId).sort()
+        ensure(existing.submittedBy === uid && existing.summary === summary && existing.url === url &&
+          JSON.stringify(previousIds) === JSON.stringify(uploadIds),
           'REQUEST_CONFLICT', '请求标识已用于其他成果内容')
         return submissionView(existing)
       }
-      ensure(['in_progress', 'changes_requested'].includes(task.status), 'TASK_LOCKED', '当前状态无法提交成果')
-      await requirePrerequisites(transaction, task)
+      await requireSubmissionReady(transaction, task, uid)
+      ensure(task.requireDeliveryMaterials === false || url || uploadIds.length,
+        'DELIVERY_MATERIALS_REQUIRED', '请添加至少一个文件或链接')
+      if (uploadIds.length) requireAttachmentCount(uploadIds.length)
+      const submittedAt = Date.now()
+      const attachments = await consumeUploads(transaction, task, uid, uploadIds, _id, submittedAt)
+      const completionMode = taskWorkflow(project, task).reviewMode
+      const confirmed = completionMode === 'executor'
       const submission = {
         _id, requestId, taskId: task._id, versionNo: task.submissionCount + 1, submittedBy: uid,
-        submittedAt: Date.now(), dueAtAtSubmission: task.dueAt, summary, url, reviewStatus: 'pending',
+        submittedAt, dueAtAtSubmission: task.dueAt, summary, url, attachments, completionMode,
+        reviewStatus: confirmed ? 'approved' : 'pending',
         statusBeforeSubmission: task.status
       }
+      if (confirmed) Object.assign(submission, { confirmedBy: uid, confirmedAt: submittedAt })
       await transaction.collection('task_submissions').add(submission)
-      await patchTask(transaction, task, {
-        status: 'pending_review', currentSubmissionId: _id,
-        submissionCount: submission.versionNo, pendingSince: submission.submittedAt, recheck: null
+      const updated = await patchTask(transaction, task, {
+        status: confirmed ? 'approved' : 'pending_review', currentSubmissionId: _id,
+        submissionCount: submission.versionNo, pendingSince: confirmed ? null : submittedAt, recheck: null
       })
+      if (confirmed) await advanceSuccessors(transaction, project, updated)
       return submissionView(submission)
     })
   },
@@ -750,27 +1039,33 @@ module.exports = {
           action: 'recheck', by: uid, at: review.reviewedAt, decision: review.reviewStatus, comment: reviewComment
         }]
       }
-      // Find candidate IDs after fencing project writes, then read their relevant state in this transaction.
-      const successors = decision === 'approve' ? await all('tasks', {
-        projectId: task.projectId, status: 'not_started', prerequisiteIds: task._id
-      }) : []
       await transaction.collection('task_submissions').doc(submissionId).update(review)
       const updated = await patchTask(transaction, task, {
         status: decision === 'approve' ? 'approved' : 'changes_requested', recheck: null, pendingSince: null
       })
       await notify(transaction, task, submission.submittedBy,
         decision === 'approve' ? 'submission_approved' : 'submission_returned', project.revision, submissionId)
-      const graph = new Map([[task._id, updated]])
-      for (const { _id } of successors) {
-        const next = await getDoc(transaction, 'tasks', _id)
-        if (!next || next.projectId !== task.projectId || next.status !== 'not_started' ||
-            !next.prerequisiteIds.includes(task._id)) continue
-        await transactionPrerequisites(transaction, next.prerequisiteIds, graph)
-        if (!waitingOn(next, graph).length) {
-          await notify(transaction, next, next.assigneeUid, 'task_unlocked', project.revision)
-        }
-      }
+      if (decision === 'approve') await advanceSuccessors(transaction, project, updated)
       return { taskId: task._id, status: updated.status, submission: submissionView({ ...submission, ...review }) }
+    })
+  },
+
+  async confirmTaskRecheck(uid, input) {
+    return taskWrite(uid, input, async (transaction, project, task) => {
+      requireAssignee(task, uid)
+      const submissionId = requiredText(input.submissionId, '成果版本 ID', 128)
+      ensure(task.status === 'recheck' && task.version === input.version && task.currentSubmissionId === submissionId,
+        'REVIEW_CONFLICT', '成果版本或复核状态已变化，请刷新')
+      const submission = await getDoc(transaction, 'task_submissions', submissionId)
+      ensure(submission?.taskId === task._id && submission.completionMode === 'executor',
+        'REVIEW_CONFLICT', '此版本需要人工审核')
+      await requirePrerequisites(transaction, task)
+      const reviewHistory = [...(submission.reviewHistory ?? []),
+        { action: 'executor_recheck', by: uid, at: Date.now(), decision: 'approved' }]
+      await transaction.collection('task_submissions').doc(submissionId).update({ reviewHistory })
+      const updated = await patchTask(transaction, task, { status: 'approved', recheck: null, pendingSince: null })
+      await advanceSuccessors(transaction, project, updated)
+      return { taskId: task._id, status: updated.status, submission: submissionView({ ...submission, reviewHistory }) }
     })
   },
 
@@ -785,14 +1080,17 @@ module.exports = {
   async listPendingReviews(uid, input) {
     const projectId = requiredText(input.projectId, '项目 ID', 128)
     await member(db, projectId, uid, managers)
-    const result = await page('tasks', { projectId, status: command.in(reviewStates) }, input, [['pendingSince', 'asc']])
+    const project = await getDoc(db, 'projects', projectId)
+    requireActiveProject(project)
+    const result = await page('tasks', { projectId, deletedAt: activeRecord(), status: command.in(reviewStates) }, input,
+      [['pendingSince', 'asc']])
     const graph = await loadPrerequisites(result.items)
     const membershipCache = new Map()
     const items = await Promise.all(result.items.map(async task => {
       const submission = await getDoc(db, 'task_submissions', task.currentSubmissionId)
       if (!acceptsReview(task, submission)) return null
       const reviewerUids = await effectiveReviewerUids(db, task, submission.submittedBy, membershipCache)
-      const view = taskView(task, graph)
+      const view = taskView(project, task, graph)
       return { ...view, ...reviewAvailability(uid, task, submission, reviewerUids, view.blockingTaskIds), submission: submissionView(submission) }
     }))
     return { ...result, items: items.filter(Boolean) }
@@ -801,6 +1099,8 @@ module.exports = {
   async getProjectProgress(uid, input) {
     const projectId = requiredText(input.projectId, '项目 ID', 128)
     await member(db, projectId, uid)
+    const project = await getDoc(db, 'projects', projectId)
+    requireActiveProject(project)
     const graph = await graphOf(projectId)
     const now = Date.now()
     const counts = {}
@@ -808,7 +1108,7 @@ module.exports = {
     let overdue = 0
     for (const task of graph.values()) {
       if (task.status === 'draft') continue
-      const view = taskView(task, graph, now)
+      const view = taskView(project, task, graph, now)
       counts[view.status] = (counts[view.status] || 0) + 1
       const person = members[task.assigneeUid] || { uid: task.assigneeUid, counts: {}, overdue: 0 }
       person.counts[view.status] = (person.counts[view.status] || 0) + 1

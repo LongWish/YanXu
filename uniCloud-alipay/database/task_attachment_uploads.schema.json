@@ -1,0 +1,24 @@
+{
+  "bsonType": "object",
+  "permission": {"read":false,"create":false,"update":false,"delete":false,"count":false},
+  "required": ["projectId","taskId","uid","fileName","contentType","bytes","objectKey","encryptionKey","state","uploadUntil","expiresAt","cleanupAt"],
+  "properties": {
+    "_id": {"bsonType":"string"},
+    "projectId": {"bsonType":"string"},
+    "taskId": {"bsonType":"string"},
+    "uid": {"bsonType":"string"},
+    "fileName": {"bsonType":"string"},
+    "contentType": {"bsonType":"string"},
+    "bytes": {"bsonType":"int","minimum":1},
+    "objectKey": {"bsonType":"string"},
+    "encryptionKey": {"bsonType":["string","null"]},
+    "sha256": {"bsonType":"string"},
+    "state": {"bsonType":"string","enum":["pending","confirmed","consumed","cleaning","cleaned"]},
+    "uploadUntil": {"bsonType":"timestamp"},
+    "expiresAt": {"bsonType":"timestamp"},
+    "submissionId": {"bsonType":"string"},
+    "cleanupAt": {"bsonType":["timestamp","null"]},
+    "cleanedAt": {"bsonType":"timestamp"},
+    "purgeJobId": {"bsonType":"string"}
+  }
+}

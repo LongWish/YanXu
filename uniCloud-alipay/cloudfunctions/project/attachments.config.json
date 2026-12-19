@@ -1,0 +1,5 @@
+{
+  "maxFilesPerSubmission": 5,
+  "maxFileBytes": 4194304,
+  "maxTotalBytesPerSubmission": 10485760
+}
