@@ -17,7 +17,7 @@
           <view v-if="previewStyle" class="edge ghost" :style="previewStyle"><view class="stroke" /></view>
           <view v-if="alignment.x !== null" class="alignment-guide vertical" :style="{ left: (alignment.x + nodeWidth / 2) + 'px' }" aria-hidden="true" />
           <view v-if="alignment.y !== null" class="alignment-guide horizontal" :style="{ top: (alignment.y + nodeHeight / 2) + 'px' }" aria-hidden="true" />
-          <view v-for="node in diagram.nodes" :key="node.task.taskId" class="node" :class="{active: selectedId === node.task.taskId || portSource === node.task.taskId}"
+          <view v-for="node in diagram.nodes" :key="node.task.taskId" class="node" :class="{active: selectedId === node.task.taskId || portSource === node.task.taskId, dragging: draggingId === node.task.taskId}"
             :style="{ left: node.x + 'px', top: node.y + 'px' }" :data-node="node.task.taskId">
             <button v-if="editable && canReceive(node.task)" class="port inbound" :data-target="node.task.taskId" aria-label="接收前置任务" @click.stop="finishPort(node.task.taskId)" />
             <button class="node-body" @click="select(node.task.taskId)" @dblclick="$emit('open', node.task.taskId)">
@@ -52,6 +52,8 @@ const columnGap = 78
 const rowGap = 35
 const inset = 28
 const snapDistance = 10
+const nodeSpacing = 18
+const minimumPosition = 18
 
 function closestAlignment(nodes, axis, position, tolerance) {
   let match = null
@@ -62,6 +64,53 @@ function closestAlignment(nodes, axis, position, tolerance) {
     tolerance = distance
   }
   return match
+}
+
+function overlaps(a, b) {
+  const width = nodeWidth + nodeSpacing
+  const height = nodeHeight + nodeSpacing
+  return a.x < b.x + width && b.x < a.x + width &&
+    a.y < b.y + height && b.y < a.y + height
+}
+
+function positionBeside(node, occupied) {
+  // Keep the original row or column whenever a neighboring slot is free.
+  const candidates = occupied.flatMap(other => [
+    { x: other.x - (nodeWidth + nodeSpacing), y: node.y },
+    { x: other.x + (nodeWidth + nodeSpacing), y: node.y },
+    { x: node.x, y: other.y - (nodeHeight + nodeSpacing) },
+    { x: node.x, y: other.y + (nodeHeight + nodeSpacing) }
+  ])
+  let nearest
+  let distance = Infinity
+  for (const candidate of candidates) {
+    const offset = Math.hypot(candidate.x - node.x, candidate.y - node.y)
+    if (offset >= distance || candidate.x < minimumPosition || candidate.y < minimumPosition ||
+      occupied.some(other => overlaps(candidate, other))) continue
+    nearest = candidate
+    distance = offset
+  }
+  return nearest
+}
+
+function arrangeAround(id, position, neighbors) {
+  const occupied = [position]
+  const positions = { [id]: position }
+  const displaced = []
+  for (const node of neighbors) {
+    if (overlaps(node, position)) {
+      displaced.push(node)
+    } else {
+      positions[node.task.taskId] = { x: node.x, y: node.y }
+      occupied.push(node)
+    }
+  }
+  for (const node of displaced) {
+    const slot = positionBeside(node, occupied)
+    occupied.push(slot)
+    positions[node.task.taskId] = slot
+  }
+  return positions
 }
 
 function line(x, y, endX, endY) {
@@ -83,7 +132,8 @@ export default {
   data() {
     return {
       statusLabels, nodeWidth, nodeHeight, positions: {}, alignment: { x: null, y: null },
-      zoom: 1, chosenEdge: '', portSource: '', pointer: null, stopDrag: null, suppressClick: false
+      zoom: 1, chosenEdge: '', portSource: '', pointer: null, stopDrag: null, suppressClick: false,
+      draggingId: '', layoutTarget: null, layoutFrame: 0
     }
   },
   computed: {
@@ -128,6 +178,7 @@ export default {
     const board = this.$refs.board?.$el || this.$refs.board
     board?.removeEventListener('pointerdown', this.beginDrag)
     this.stopDrag?.()
+    cancelAnimationFrame(this.layoutFrame)
     // #endif
   },
   methods: {
@@ -150,7 +201,16 @@ export default {
       const width = this.$refs.viewport?.$el?.clientWidth || this.$refs.viewport?.clientWidth || 520
       this.zoom = this.zoom < 1 ? 1 : Math.max(.35, Math.min(1, (width - 10) / this.diagram.width))
     },
-    organize() { this.positions = {}; this.zoom = 1; this.chosenEdge = ''; this.portSource = '' },
+    organize() {
+      // #ifdef H5
+      this.stopDrag?.()
+      this.finishLayout()
+      // #endif
+      this.positions = {}
+      this.zoom = 1
+      this.chosenEdge = ''
+      this.portSource = ''
+    },
     selectPort(id) { if (!this.suppressClick) { this.portSource = id; this.chosenEdge = '' } },
     finishPort(to) {
       if (this.suppressClick) return
@@ -158,12 +218,51 @@ export default {
       this.portSource = ''
     },
     // #ifdef H5
+    finishLayout() {
+      cancelAnimationFrame(this.layoutFrame)
+      this.layoutFrame = 0
+      if (this.layoutTarget) this.positions = this.layoutTarget
+      this.layoutTarget = null
+    },
+    animateLayout(target, draggedId) {
+      this.layoutTarget = target
+      this.positions[draggedId] = target[draggedId]
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        this.finishLayout()
+        return
+      }
+      if (this.layoutFrame) return
+      let lastFrame = performance.now()
+      const frame = now => {
+        const weight = 1 - Math.exp(-Math.max(1, now - lastFrame) / 45)
+        lastFrame = now
+        const next = {}
+        let pending = false
+        for (const [id, destination] of Object.entries(this.layoutTarget)) {
+          const position = this.positions[id]
+          if (!position || Math.hypot(destination.x - position.x, destination.y - position.y) < 0.5) {
+            next[id] = destination
+            continue
+          }
+          next[id] = {
+            x: position.x + (destination.x - position.x) * weight,
+            y: position.y + (destination.y - position.y) * weight
+          }
+          pending = true
+        }
+        this.positions = next
+        this.layoutFrame = pending ? requestAnimationFrame(frame) : 0
+        if (!pending) this.layoutTarget = null
+      }
+      this.layoutFrame = requestAnimationFrame(frame)
+    },
     beginDrag(event) {
       if (event.button !== 0 || !event.isPrimary || this.stopDrag) return
       const handle = event.target.closest('.node-body, .outbound')
       if (!handle) return
       const board = event.currentTarget
       const id = handle.closest('[data-node]').dataset.node
+      this.finishLayout()
       const { nodes } = this.diagram
       const node = nodes.find(item => item.task.taskId === id)
       if (!node) return
@@ -184,12 +283,16 @@ export default {
           const y = node.y + nodeHeight / 2
           this.pointer = [x, y, x + dx / zoom, y + dy / zoom]
         } else {
-          const x = Math.max(18, node.x + dx / zoom)
-          const y = Math.max(18, node.y + dy / zoom)
+          if (!this.draggingId) {
+            this.draggingId = id
+            this.positions = Object.fromEntries(nodes.map(({ task, x, y }) => [task.taskId, { x, y }]))
+          }
+          const x = Math.max(minimumPosition, node.x + dx / zoom)
+          const y = Math.max(minimumPosition, node.y + dy / zoom)
           const alignX = closestAlignment(neighbors, 'x', x, snapDistance / zoom)
           const alignY = closestAlignment(neighbors, 'y', y, snapDistance / zoom)
           this.alignment = { x: alignX, y: alignY }
-          this.positions[id] = { x: alignX ?? x, y: alignY ?? y }
+          this.animateLayout(arrangeAround(id, { x: alignX ?? x, y: alignY ?? y }, neighbors), id)
         }
       }
       const stop = () => {
@@ -200,6 +303,7 @@ export default {
         if (fromPort && moved) this.portSource = ''
         this.pointer = null
         this.alignment = { x: null, y: null }
+        this.draggingId = ''
         this.stopDrag = null
       }
       const pointerCancel = next => { if (next.pointerId === pointerId) stop() }
@@ -247,6 +351,8 @@ export default {
 .alignment-guide.horizontal{left:0;right:0;border-top:1px dashed #348164}
 .node{position:absolute;width:148px;height:86px;background:white;border:1px solid #c8dacd;border-radius:12px;box-shadow:0 4px 12px #21483b12}
 .node.active{border-color:#1f795c;box-shadow:0 0 0 2px #b7deca}
+.node.dragging{z-index:3;box-shadow:0 12px 28px #21483b33}
+.node.dragging .node-body{cursor:grabbing}
 .node-body{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:3px;width:100%;height:100%;margin:0;padding:8px 10px;background:transparent;line-height:1.35;text-align:left;cursor:grab;touch-action:none;user-select:none}
 .node-title{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:750}
 .state{font-size:10px;border-radius:4px;padding:2px 6px;background:#edf0ee;color:#435953}
