@@ -11,6 +11,10 @@
     "dueAt": {"bsonType":["timestamp","null"]},
     "recheckPolicy": {"bsonType":"string","enum":["preserve","automatic","owner_confirmation"]},
     "workflow": {"bsonType":"object"},
+    "legacyTaskWorkflow": {"bsonType":"object","properties":{
+      "startMode":{"bsonType":"string","enum":["manual","automatic"]},
+      "reviewMode":{"bsonType":"string","enum":["manual","executor"]}
+    }},
     "createRequestId": {"bsonType":"string"},
     "revision": {"bsonType":"int","minimum":0},
     "deletedAt": {"bsonType":["timestamp","null"]},

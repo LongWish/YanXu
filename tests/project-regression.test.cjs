@@ -1168,13 +1168,10 @@ test('user workflow defaults affect only new projects and personal projects star
   assert.deepEqual(live.notifications, {})
 })
 
-test('workflow change keeps old manual submissions and only starts successors when both gates pass', async () => {
+test('project presets seed new tasks and changing defaults keeps legacy tasks and pending versions intact', async () => {
   seed()
   task('A', 'in_progress')
   task('B', 'not_started', ['A'])
-  task('C', 'not_started')
-  const now = Date.now()
-  live.tasks.C.plannedStartAt = now + 100000
   const { data: original } = await invoke('worker', 'submitTask', {
     taskId: 'A', requestId: 'manual', summary: '完成', url: 'https://example.org'
   })
@@ -1184,14 +1181,74 @@ test('workflow change keeps old manual submissions and only starts successors wh
   assert.equal((await invoke('one', 'setProjectWorkflow', { ...proposal, ...preview })).errCode, 0)
   assert.equal((await invoke('one', 'setProjectWorkflow', { ...proposal, ...preview })).errCode, 'WORKFLOW_PREVIEW_STALE')
   assert.equal(live.tasks.A.status, 'pending_review')
+  const created = await invoke('one', 'createTask', {
+    projectId: 'p', requestId: 'new-defaults', title: '结果图', deliverable: '图', acceptanceCriteria: '有单位',
+    assigneeUid: 'worker', dueAt: 8000, prerequisiteIds: ['A'], requireDeliveryMaterials: false
+  })
+  assert.equal(created.errCode, 0)
+  assert.equal(created.data.status, 'waiting')
+  assert.equal(created.data.startMode, 'automatic')
+  assert.equal(created.data.reviewMode, 'executor')
+  const strict = { ...proposal, workflow: { preset: 'strict' } }
+  const strictPreview = (await invoke('one', 'previewProjectWorkflow', strict)).data
+  assert.equal((await invoke('one', 'setProjectWorkflow', { ...strict, ...strictPreview })).errCode, 0)
+  assert.deepEqual(live.projects.p.legacyTaskWorkflow, { startMode: 'manual', reviewMode: 'manual' })
+  const { taskId } = created.data
+  assert.equal((await invoke('worker', 'getTask', { taskId: 'B' })).data.startMode, 'manual')
   assert.equal((await invoke('one', 'reviewSubmission', { taskId: 'A', submissionId: original.submissionId, decision: 'approve' })).errCode, 0)
-  assert.equal(live.tasks.B.status, 'in_progress')
+  assert.equal((await invoke('worker', 'getTask', { taskId: 'B' })).data.status, 'ready')
+  assert.equal(live.tasks[taskId].status, 'in_progress')
+  const result = await invoke('worker', 'submitTask', { taskId, requestId: 'done', summary: '完成' })
+  assert.equal(result.data.reviewStatus, 'approved')
+  assert.equal(result.data.completionMode, 'executor')
+})
+
+test('a task overrides project defaults independently and mode edits affect only future submissions', async () => {
+  seed()
+  const now = Date.now()
+  live.projects.p.dueAt = now + 3600000
+  const created = await invoke('one', 'createTask', {
+    projectId: 'p', requestId: 'custom-modes', title: '自动开工的人工审核任务', deliverable: '图', acceptanceCriteria: '有单位',
+    assigneeUid: 'worker', dueAt: live.projects.p.dueAt, plannedStartAt: now + 60000, startMode: 'automatic', reviewMode: 'manual'
+  })
+  assert.equal(created.errCode, 0)
+  const { taskId } = created.data
+  assert.equal(created.data.status, 'scheduled')
+  assert.equal((await invoke('worker', 'startTask', { taskId })).errCode, 'AUTO_START_ENABLED')
   assert.equal((await tasks.runTaskAutomation(now)).started, 0)
-  assert.equal(live.tasks.C.status, 'not_started')
-  assert.equal((await tasks.runTaskAutomation(now + 100000)).started, 1)
-  assert.equal((await tasks.runTaskAutomation(now + 100001)).started, 0)
-  const started = Object.values(live.notifications).filter(row => row.type === 'task_auto_started')
-  assert.deepEqual(started.map(row => row.taskId), ['B', 'C'])
+  assert.equal((await tasks.runTaskAutomation(now + 60000)).started, 1)
+  assert.equal((await tasks.runTaskAutomation(now + 60001)).started, 0)
+  assert.equal(Object.values(live.notifications).filter(row => row.type === 'task_auto_started').length, 1)
+  const submit = requestId => invoke('worker', 'submitTask', { taskId, requestId, summary: '完成', url: 'https://example.org' })
+  const { data: original } = await submit('first')
+  assert.equal(original.reviewStatus, 'pending')
+  const change = { taskId, version: live.tasks[taskId].version, changes: { reviewMode: 'executor' } }
+  assert.equal((await invoke('worker', 'updateTaskPlan', change)).errCode, 'FORBIDDEN')
+  assert.equal((await invoke('one', 'updateTaskPlan', change)).data.reviewMode, 'executor')
+  assert.equal((await invoke('one', 'listPendingReviews', { projectId: 'p' })).data.items[0].submission.completionMode, 'manual')
+  const returned = await invoke('one', 'reviewSubmission', {
+    taskId, submissionId: original.submissionId, decision: 'return', comment: '补上单位'
+  })
+  assert.equal(returned.errCode, 0)
+  const { data: next } = await submit('revised')
+  assert.equal(next.versionNo, 2)
+  assert.equal(next.completionMode, 'executor')
+  assert.equal(next.reviewStatus, 'approved')
+})
+
+test('a legacy automatic task still starts on schedule after switching project defaults to manual', async () => {
+  seed()
+  live.projects.p.workflow = { preset: 'automatic', startMode: 'automatic', reviewMode: 'executor', notificationMode: 'standard' }
+  task('A', 'not_started')
+  const now = Date.now()
+  live.tasks.A.plannedStartAt = now + 60000
+  const update = { projectId: 'p', workflow: { preset: 'strict' } }
+  const { data: preview } = await invoke('one', 'previewProjectWorkflow', update)
+  assert.equal((await invoke('one', 'setProjectWorkflow', { ...update, ...preview })).errCode, 0)
+  assert.equal((await invoke('worker', 'getTask', { taskId: 'A' })).data.reviewMode, 'executor')
+  assert.equal((await tasks.runTaskAutomation(now)).started, 0)
+  assert.equal((await tasks.runTaskAutomation(now + 60000)).started, 1)
+  assert.equal(live.tasks.A.status, 'in_progress')
 })
 
 test('parallel executor confirmations start their common successor and notify only once', async () => {

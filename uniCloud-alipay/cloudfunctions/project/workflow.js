@@ -1,6 +1,9 @@
-const { activeRecord, all, db, ensure, getDoc } = require('./db')
+const { db, ensure, getDoc } = require('./db')
 
 const preferenceCollection = 'workflow_preferences'
+const taskWorkflowFields = ['startMode', 'reviewMode']
+const startModes = ['manual', 'automatic']
+const reviewModes = ['manual', 'executor']
 const presets = {
   strict: { startMode: 'manual', reviewMode: 'manual', notificationMode: 'standard' },
   automatic: { startMode: 'automatic', reviewMode: 'executor', notificationMode: 'standard' },
@@ -12,7 +15,7 @@ function workflowInput(input) {
     Object.keys(input).every(key => ['preset', 'startMode', 'reviewMode', 'notificationMode'].includes(key)) &&
     Object.hasOwn(presets, input.preset), 'INVALID_INPUT', '工作流配置不正确')
   const candidate = { ...presets[input.preset], ...input }
-  ensure(['manual', 'automatic'].includes(candidate.startMode) && ['manual', 'executor'].includes(candidate.reviewMode) &&
+  ensure(startModes.includes(candidate.startMode) && reviewModes.includes(candidate.reviewMode) &&
     ['standard', 'off'].includes(candidate.notificationMode), 'INVALID_INPUT', '工作流设置不正确')
   ensure(candidate.preset !== 'personal' || candidate.reviewMode === 'executor',
     'INVALID_INPUT', '个人项目的成果由执行人确认完成')
@@ -27,18 +30,42 @@ async function userWorkflow(uid) {
   return (await getDoc(db, preferenceCollection, uid))?.workflow ?? defaultWorkflow
 }
 
-function canStartAutomatically(task, graph, now) {
-  return task.status === 'not_started' && !task.deletedAt && !(task.plannedStartAt > now) &&
+function taskModes({ startMode, reviewMode }) {
+  return { startMode, reviewMode }
+}
+
+function taskWorkflow(project, task) {
+  const legacy = project.legacyTaskWorkflow ?? workflowOf(project)
+  return { startMode: task.startMode ?? legacy.startMode, reviewMode: task.reviewMode ?? legacy.reviewMode }
+}
+
+function taskWorkflowInput(input) {
+  const fields = {}
+  if (input.startMode !== undefined) {
+    ensure(startModes.includes(input.startMode), 'INVALID_INPUT', '任务开工方式不正确')
+    fields.startMode = input.startMode
+  }
+  if (input.reviewMode !== undefined) {
+    ensure(reviewModes.includes(input.reviewMode), 'INVALID_INPUT', '任务审核方式不正确')
+    fields.reviewMode = input.reviewMode
+  }
+  return fields
+}
+
+function checkTaskWorkflow(project, { reviewMode }) {
+  ensure(workflowOf(project).preset !== 'personal' || reviewMode === 'executor',
+    'INVALID_INPUT', '个人项目的成果由执行人确认完成')
+}
+
+function canStartAutomatically(project, task, graph, now) {
+  return taskWorkflow(project, task).startMode === 'automatic' && task.status === 'not_started' && !task.deletedAt && !(task.plannedStartAt > now) &&
     task.prerequisiteIds.every(id => {
       const row = graph.get(id)
       return row?.projectId === task.projectId && !row.deletedAt && row.status === 'approved'
     })
 }
 
-async function eligibleStarts(projectId, now) {
-  const tasks = await all('tasks', { projectId, deletedAt: activeRecord() })
-  const graph = new Map(tasks.map(task => [task._id, task]))
-  return tasks.filter(task => canStartAutomatically(task, graph, now))
+module.exports = {
+  canStartAutomatically, checkTaskWorkflow, preferenceCollection, taskModes, taskWorkflow, taskWorkflowFields,
+  taskWorkflowInput, userWorkflow, workflowInput, workflowOf
 }
-
-module.exports = { canStartAutomatically, eligibleStarts, preferenceCollection, userWorkflow, workflowInput, workflowOf }

@@ -12,6 +12,8 @@
     "reviewerUids": {"bsonType":"array","items":{"bsonType":"string"}},
     "dueAt": {"bsonType":["timestamp","null"]},
     "plannedStartAt": {"bsonType":["timestamp","null"]},
+    "startMode": {"bsonType":"string","enum":["manual","automatic"]},
+    "reviewMode": {"bsonType":"string","enum":["manual","executor"]},
     "deliverable": {"bsonType":"string"},
     "requireDeliveryMaterials": {"bsonType":"bool"},
     "acceptanceCriteria": {"bsonType":"string"},

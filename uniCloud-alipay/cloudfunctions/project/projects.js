@@ -4,7 +4,7 @@ const {
   isActiveMember, member, page, projectWrite,
   requireActiveProject, requiredText, restoreWindow, timestamp
 } = require('./db')
-const { eligibleStarts, preferenceCollection, userWorkflow, workflowInput, workflowOf } = require('./workflow')
+const { preferenceCollection, taskModes, userWorkflow, workflowInput, workflowOf } = require('./workflow')
 const { requireReusableTarget } = require('./deletion-jobs')
 
 function projectFields({ name, goal }) {
@@ -143,13 +143,11 @@ module.exports = {
     const project = await getDoc(db, 'projects', projectId)
     requireActiveProject(project)
     const workflow = workflowChange(project, input)
-    const eligible = workflow.startMode === 'automatic' && workflowOf(project).startMode !== 'automatic'
-      ? await eligibleStarts(projectId, Date.now()) : []
     const live = await getDoc(db, 'projects', projectId)
     ensure(live?.revision === project.revision, 'WORKFLOW_PREVIEW_STALE', '项目已更新，请重新预览')
     return { workflow, revision: project.revision,
       confirmation: identifier('project-workflow', uid, projectId, project.revision, workflow),
-      eligibleTasks: eligible.map(({ _id, title }) => ({ taskId: _id, title })) }
+      eligibleTasks: [] }
   },
 
   async setProjectWorkflow(uid, input) {
@@ -160,7 +158,9 @@ module.exports = {
       ensure(input.revision === project.revision - 1 &&
         input.confirmation === identifier('project-workflow', uid, projectId, input.revision, workflow),
       'WORKFLOW_PREVIEW_STALE', '项目或配置已更新，请重新预览')
-      await transaction.collection('projects').doc(projectId).update({ workflow })
+      // Preserve the old behavior of tasks created before modes were stored on each task.
+      const legacyTaskWorkflow = project.legacyTaskWorkflow ?? taskModes(workflowOf(project))
+      await transaction.collection('projects').doc(projectId).update({ workflow, legacyTaskWorkflow })
       return projectView({ ...project, workflow }, 'owner')
     })
   },

@@ -67,6 +67,17 @@
     }
   },
   {
+    "IndexName": "task_automatic_start",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        {"Name": "startMode", "Direction": "1"},
+        {"Name": "status", "Direction": "1"},
+        {"Name": "_id", "Direction": "1"}
+      ],
+      "MgoIsUnique": false
+    }
+  },
+  {
     "IndexName": "pending_review",
     "MgoKeySchema": {
       "MgoIndexKeys": [

@@ -26,6 +26,16 @@
     }
   },
   {
+    "IndexName": "legacy_task_start_mode",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        {"Name": "legacyTaskWorkflow.startMode", "Direction": "1"},
+        {"Name": "_id", "Direction": "1"}
+      ],
+      "MgoIsUnique": false
+    }
+  },
+  {
     "IndexName": "deleted_by_time",
     "MgoKeySchema": {
       "MgoIndexKeys": [
