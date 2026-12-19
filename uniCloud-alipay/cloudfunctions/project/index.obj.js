@@ -1,6 +1,7 @@
 const uniIdCommon = require('uni-id-common')
 const projects = require('./projects')
 const tasks = require('./tasks')
+const { cleanupAttachments } = require('./attachments')
 const { BusinessError, activeMemberStatus, command, db, ensure, getDoc, member, page, requiredText } = require('./db')
 
 function notificationView({ _id, eventKey, recipientUid, ...message }) {
@@ -85,3 +86,4 @@ module.exports = Object.fromEntries(
   Object.entries({ ...projects, ...tasks, ...notifications })
     .map(([name, method]) => [name, authenticated(method)])
 )
+module.exports._timing = () => cleanupAttachments()

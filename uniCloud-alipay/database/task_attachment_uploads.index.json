@@ -1,0 +1,12 @@
+[
+  {
+    "IndexName": "attachment_cleanup_due",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        {"Name": "cleanupAt", "Direction": "1"},
+        {"Name": "_id", "Direction": "1"}
+      ],
+      "MgoIsUnique": false
+    }
+  }
+]

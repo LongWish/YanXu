@@ -12,6 +12,34 @@
     "dueAtAtSubmission": {"bsonType":"timestamp"},
     "summary": {"bsonType":"string"},
     "url": {"bsonType":"string"},
+    "attachments": {
+      "bsonType": "array",
+      "items": {
+        "bsonType":"object",
+        "required":["attachmentId","fileName","contentType","bytes","objectKey","sha256"],
+        "properties": {
+          "attachmentId": {"bsonType":"string"},
+          "fileName": {"bsonType":"string"},
+          "contentType": {"bsonType":"string"},
+          "bytes": {"bsonType":"int","minimum":1},
+          "objectKey": {"bsonType":"string"},
+          "sha256": {"bsonType":"string"}
+        }
+      }
+    },
+    "attachmentRemovals": {
+      "bsonType":"array",
+      "items": {
+        "bsonType":"object",
+        "required":["attachmentId","removedAt","removedBy","reason"],
+        "properties": {
+          "attachmentId": {"bsonType":"string"},
+          "removedAt": {"bsonType":"timestamp"},
+          "removedBy": {"bsonType":"string"},
+          "reason": {"bsonType":"string"}
+        }
+      }
+    },
     "reviewStatus": {"bsonType":"string","enum":["pending","approved","returned","withdrawn"]},
     "statusBeforeSubmission": {"bsonType":"string","enum":["in_progress","changes_requested"]},
     "withdrawnAt": {"bsonType":"timestamp"},

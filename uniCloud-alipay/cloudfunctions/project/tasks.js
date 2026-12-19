@@ -2,6 +2,7 @@ const {
   all, command, db, ensure, getDoc, hash, identifier, idList, member, page, projectWrite,
   isActiveMember, requiredText, timestamp
 } = require('./db')
+const { consumeUploads, createAttachmentMethods, requireAttachmentCount, submissionAttachmentViews } = require('./attachments')
 
 const managers = ['owner', 'admin']
 const activeStates = ['not_started', 'in_progress', 'changes_requested']
@@ -216,8 +217,8 @@ async function patchTask(transaction, task, fields) {
 }
 
 function submissionView(row) {
-  const { _id, requestId, statusBeforeSubmission, ...fields } = row
-  return { ...fields, submissionId: _id }
+  const { _id, requestId, statusBeforeSubmission, attachments, attachmentRemovals, ...fields } = row
+  return { ...fields, attachments: submissionAttachmentViews({ attachments, attachmentRemovals }), submissionId: _id }
 }
 
 function statusAfterWithdrawal(submission) {
@@ -322,12 +323,20 @@ async function requirePrerequisites(transaction, task) {
   return graph
 }
 
+async function requireSubmissionReady(transaction, task, uid) {
+  requireAssignee(task, uid)
+  ensure(['in_progress', 'changes_requested'].includes(task.status), 'TASK_LOCKED', '当前状态无法提交成果')
+  await requirePrerequisites(transaction, task)
+}
+
 function acceptsReview(task, submission) {
   return submission?.taskId === task._id && (submission.reviewStatus === 'pending' ||
     (task.status === 'recheck' && submission.reviewStatus === 'approved'))
 }
 
 module.exports = {
+  ...createAttachmentMethods({ taskWrite, readTask, requireSubmissionReady }),
+
   async createTask(uid, input) {
     const projectId = requiredText(input.projectId, '项目 ID', 128)
     const requestId = input.requestId === undefined ? null : requiredText(input.requestId, '请求标识', 128)
@@ -666,25 +675,33 @@ module.exports = {
   async submitTask(uid, input) {
     const requestId = requiredText(input.requestId, '请求标识', 128)
     const summary = requiredText(input.summary, '成果说明', 4000)
-    const url = requiredText(input.url, '成果链接', 2048)
-    let parsed
-    try { parsed = new URL(url) } catch (_) {}
-    ensure(parsed && ['http:', 'https:'].includes(parsed.protocol) && !parsed.username && !parsed.password,
-      'INVALID_INPUT', '成果链接需为 HTTP 或 HTTPS 地址')
+    const uploadIds = input.uploadIds === undefined ? [] : idList(input.uploadIds, '成果附件').sort()
+    const url = uploadIds.length && (input.url === undefined || input.url === '') ? ''
+      : requiredText(input.url, '成果链接', 2048)
+    if (url) {
+      let parsed
+      try { parsed = new URL(url) } catch (_) {}
+      ensure(parsed && ['http:', 'https:'].includes(parsed.protocol) && !parsed.username && !parsed.password,
+        'INVALID_INPUT', '成果链接需为 HTTP 或 HTTPS 地址')
+    }
     return taskWrite(uid, input, async (transaction, project, task) => {
       requireAssignee(task, uid)
       const _id = identifier(task._id, requestId)
       const existing = await getDoc(transaction, 'task_submissions', _id)
       if (existing) {
-        ensure(existing.submittedBy === uid && existing.summary === summary && existing.url === url,
+        const previousIds = (existing.attachments ?? []).map(item => item.attachmentId).sort()
+        ensure(existing.submittedBy === uid && existing.summary === summary && existing.url === url &&
+          JSON.stringify(previousIds) === JSON.stringify(uploadIds),
           'REQUEST_CONFLICT', '请求标识已用于其他成果内容')
         return submissionView(existing)
       }
-      ensure(['in_progress', 'changes_requested'].includes(task.status), 'TASK_LOCKED', '当前状态无法提交成果')
-      await requirePrerequisites(transaction, task)
+      await requireSubmissionReady(transaction, task, uid)
+      if (uploadIds.length) requireAttachmentCount(uploadIds.length)
+      const submittedAt = Date.now()
+      const attachments = await consumeUploads(transaction, task, uid, uploadIds, _id, submittedAt)
       const submission = {
         _id, requestId, taskId: task._id, versionNo: task.submissionCount + 1, submittedBy: uid,
-        submittedAt: Date.now(), dueAtAtSubmission: task.dueAt, summary, url, reviewStatus: 'pending',
+        submittedAt, dueAtAtSubmission: task.dueAt, summary, url, attachments, reviewStatus: 'pending',
         statusBeforeSubmission: task.status
       }
       await transaction.collection('task_submissions').add(submission)

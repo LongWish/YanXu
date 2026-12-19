@@ -10,6 +10,7 @@ function matches(value, condition) {
   if (condition && Object.hasOwn(condition, 'exists')) return (value !== undefined) === condition.exists
   if (condition && Object.hasOwn(condition, 'neq')) return value !== condition.neq
   if (condition && Object.hasOwn(condition, 'gt')) return typeof value === 'number' && value > condition.gt
+  if (condition && Object.hasOwn(condition, 'lte')) return typeof value === 'number' && value <= condition.lte
   return Array.isArray(value) ? value.includes(condition) : value === condition
 }
 
@@ -70,7 +71,8 @@ function source(tables, transactional) {
 const db = {
   command: {
     in: values => ({ in: values }), eq: value => value, exists: value => ({ exists: value }),
-    neq: value => ({ neq: value }), gt: value => ({ gt: value }), or: (...options) => ({ or: options })
+    neq: value => ({ neq: value }), gt: value => ({ gt: value }), lte: value => ({ lte: value }),
+    or: (...options) => ({ or: options })
   },
   collection: name => source(live, false).collection(name),
   startTransaction: async () => {
@@ -92,20 +94,39 @@ const db = {
 
 global.uniCloud = { database: () => db }
 const projectPath = '../uniCloud-alipay/cloudfunctions/project/'
-const { hash, identifier } = require(projectPath + 'db')
+const { BusinessError, hash, identifier } = require(projectPath + 'db')
 const tasks = require(projectPath + 'tasks')
 const entry = require.resolve(projectPath + 'index.obj.js')
 const entryRequire = createRequire(entry)
-const cloudObject = { exports: {} }
-compileFunction(fs.readFileSync(entry, 'utf8'), ['require', 'module'], { filename: entry })(
-  name => name === 'uni-id-common' ? { createInstance: () => ({ checkToken: async uid => ({ uid }) }) }
-    : entryRequire(name), cloudObject
-)
+const attachmentModule = require(projectPath + 'attachments')
+
+function loadTasksWithStorage(storage) {
+  const filename = require.resolve(projectPath + 'tasks')
+  const localRequire = createRequire(filename)
+  const module = { exports: {} }
+  compileFunction(fs.readFileSync(filename, 'utf8'), ['require', 'module'], { filename })(name => {
+    if (name !== './attachments') return localRequire(name)
+    return { ...attachmentModule, createAttachmentMethods: access => attachmentModule.createAttachmentMethods(access, storage) }
+  }, module)
+  return module.exports
+}
+
+function loadCloudObject(taskMethods = tasks) {
+  const module = { exports: {} }
+  compileFunction(fs.readFileSync(entry, 'utf8'), ['require', 'module'], { filename: entry })(name => {
+    if (name === './tasks') return taskMethods
+    if (name === 'uni-id-common') return { createInstance: () => ({ checkToken: async uid => ({ uid }) }) }
+    return entryRequire(name)
+  }, module)
+  return module.exports
+}
+
+const cloudObject = loadCloudObject()
 
 function seed() {
   live = {
     projects: { p: { _id: 'p', name: '实验汇报', dueAt: 9000, revision: 0, createdBy: 'one' } },
-    project_members: {}, tasks: {}, task_submissions: {}, notifications: {},
+    project_members: {}, tasks: {}, task_submissions: {}, task_attachment_uploads: {}, notifications: {},
     project_invites: { p: { _id: 'p', codeHash: hash('INVITE'), expiresAt: Date.now() + 60000 } },
     'uni-id-users': { two: { _id: 'two', nickname: '小陈' } }
   }
@@ -117,8 +138,8 @@ function seed() {
   queryLog = []
 }
 
-function invoke(uid, method, input) {
-  return cloudObject.exports[method].call({ getUniIdToken: () => uid, getClientInfo: () => ({}) }, input)
+function invoke(uid, method, input, methods = cloudObject) {
+  return methods[method].call({ getUniIdToken: () => uid, getClientInfo: () => ({}) }, input)
 }
 
 function task(id, status, prerequisiteIds = [], dueAt = 1000) {
@@ -606,7 +627,7 @@ test('old notifications gain project and task names and remain readable when a r
   for (const [id, taskId, recipientUid] of [['n1', '作图', 'worker'], ['n2', 'missing', 'worker'], ['n3', '作图', 'one']]) {
     live.notifications[id] = { _id: id, projectId: 'p', taskId, recipientUid, createdAt: 1 }
   }
-  const response = await cloudObject.exports.listMyNotifications.call({
+  const response = await cloudObject.listMyNotifications.call({
     getUniIdToken: () => 'worker', getClientInfo: () => ({})
   })
   assert.equal(response.errCode, 0)
@@ -740,4 +761,261 @@ test('former members cannot read or mark old project notifications', async () =>
   assert.deepEqual((await invoke('worker', 'listMyNotifications', {})).data.items, [])
   assert.equal((await invoke('worker', 'markRead', { notificationId: 'n' })).errCode, 'FORBIDDEN')
   assert.ok(live.notifications.n)
+})
+
+function attachmentFixture() {
+  const objects = new Map()
+  const inputFiles = new Map()
+  const storage = {
+    allocate: key => 'private/' + key,
+    write: async (key, bytes) => {
+      const row = Object.values(live.task_attachment_uploads).find(row => row.objectKey === key)
+      assert.equal(row?.sha256, hash(bytes))
+      objects.set(key, Buffer.from(bytes))
+    },
+    read: async key => objects.get(key),
+    reclaim: async key => { objects.delete(key) }
+  }
+  const methods = loadCloudObject(loadTasksWithStorage(storage))
+  const call = (uid, method, input) => invoke(uid, method, { taskId: 'A', ...input }, methods)
+  async function stage(requestId, content = 'first') {
+    const file = { requestId, fileName: 'data.xlsx', bytes: Buffer.byteLength(content), contentType: 'application/octet-stream' }
+    const begun = await call('worker', 'beginAttachmentUpload', file)
+    assert.equal(begun.errCode, 0)
+    const { uploadId } = begun.data
+    inputFiles.set(uploadId, content)
+    return { uploadId, file, upload: begun.data }
+  }
+  const complete = (uploadId, content = inputFiles.get(uploadId)) => call('worker', 'uploadAttachment', {
+    uploadId, contentBase64: Buffer.from(content).toString('base64')
+  })
+  const submit = (requestId, ...uploadIds) => call('worker', 'submitTask', { requestId, summary: '实验结果', uploadIds })
+  return { objects, storage, call, stage, complete, submit }
+}
+
+test('attachment storage requires Alipay cloud context while existing link submissions remain available', async () => {
+  seed()
+  task('A', 'in_progress')
+  assert.equal((await invoke('worker', 'beginAttachmentUpload', {
+    taskId: 'A', requestId: 'file', fileName: 'test.txt', contentType: 'text/plain', bytes: 5
+  })).errCode, 'ATTACHMENT_STORAGE_UNAVAILABLE')
+  assert.deepEqual(live.task_attachment_uploads, {})
+  const result = await invoke('worker', 'submitTask', {
+    taskId: 'A', requestId: 'link', summary: '现有交付', url: 'https://example.com/result'
+  })
+  assert.equal(result.errCode, 0)
+  assert.deepEqual(result.data.attachments, [])
+})
+
+test('same-name files stay bound to separate reviewed versions and downloads require current membership', async () => {
+  seed()
+  task('A', 'in_progress')
+  const { call, stage, complete, submit, storage, objects } = attachmentFixture()
+  const first = await stage('upload-a')
+  assert.equal((await call('two', 'uploadAttachment', { uploadId: first.uploadId, contentBase64: 'Zmlyc3Q=' })).errCode, 'FORBIDDEN')
+  assert.equal((await submit('first', first.uploadId)).errCode, 'ATTACHMENT_NOT_CONFIRMED')
+  assert.equal((await complete(first.uploadId)).errCode, 0)
+  const original = (await submit('first', first.uploadId)).data
+  assert.deepEqual((await submit('first', first.uploadId)).data, original)
+  assert.equal((await call('worker', 'submitTask', {
+    requestId: 'first', summary: '改了说明', uploadIds: [first.uploadId]
+  })).errCode, 'REQUEST_CONFLICT')
+  assert.equal(original.attachments[0].fileName, 'data.xlsx')
+  assert.equal(original.attachments[0].objectKey, undefined)
+  assert.equal((await call('one', 'reviewSubmission', {
+    submissionId: original.submissionId, decision: 'return', comment: '请补充'
+  })).errCode, 0)
+  const second = await stage('upload-b', 'second')
+  assert.equal((await complete(second.uploadId)).errCode, 0)
+  const revised = (await submit('second', second.uploadId)).data
+  assert.equal(revised.versionNo, 2)
+  const firstLink = { submissionId: original.submissionId, attachmentId: first.uploadId }
+  const secondLink = { submissionId: revised.submissionId, attachmentId: second.uploadId }
+  assert.equal(Buffer.from((await call('one', 'downloadAttachment', firstLink)).data.contentBase64, 'base64').toString(), 'first')
+  assert.equal(Buffer.from((await call('one', 'downloadAttachment', secondLink)).data.contentBase64, 'base64').toString(), 'second')
+  assert.equal((await call('one', 'downloadAttachment', { ...firstLink, attachmentId: second.uploadId })).errCode,
+    'ATTACHMENT_NOT_FOUND')
+  live.project_members[identifier('p', 'two')].status = 'left'
+  assert.equal((await call('two', 'downloadAttachment', firstLink)).errCode, 'FORBIDDEN')
+  const row = live.task_attachment_uploads[first.uploadId]
+  assert.equal(await attachmentModule.cleanupUpload(first.uploadId, storage, row.expiresAt), false)
+  assert.equal(objects.has(row.objectKey), true)
+  assert.equal(live.task_attachment_uploads[first.uploadId].state, 'consumed')
+  objects.set(row.objectKey, Buffer.from('alter'))
+  assert.equal((await call('one', 'downloadAttachment', firstLink)).errCode, 'ATTACHMENT_UNAVAILABLE')
+})
+
+test('retry confirms the same official object after an interrupted storage operation', async () => {
+  seed()
+  task('A', 'in_progress')
+  const { call, stage, complete, storage, objects } = attachmentFixture()
+  const { uploadId, file, upload } = await stage('retry')
+  const retried = await call('worker', 'beginAttachmentUpload', file)
+  assert.deepEqual(retried.data, upload)
+  const write = storage.write
+  storage.write = async (key, bytes) => {
+    await write(key, bytes)
+    throw new BusinessError('STORAGE_INTERRUPTED', '模拟对象写完后中断')
+  }
+  assert.equal((await complete(uploadId)).errCode, 'STORAGE_INTERRUPTED')
+  const before = live.task_attachment_uploads[uploadId]
+  assert.equal(before.state, 'pending')
+  assert.ok(objects.has(before.objectKey))
+  storage.write = write
+  assert.equal((await complete(uploadId, 'other')).errCode, 'REQUEST_CONFLICT')
+  assert.equal((await complete(uploadId)).errCode, 0)
+  assert.equal(live.task_attachment_uploads[uploadId].sha256, hash('first'))
+  assert.equal(objects.size, 1)
+})
+
+test('cleanup claim blocks a competing submission and retries after in-flight writes finish', async () => {
+  seed()
+  task('A', 'in_progress')
+  const { stage, complete, submit, storage, objects } = attachmentFixture()
+  const { uploadId } = await stage('late')
+  assert.equal((await complete(uploadId)).errCode, 0)
+  const row = live.task_attachment_uploads[uploadId]
+  assert.equal(await attachmentModule.cleanupUpload(uploadId, storage, row.uploadUntil - 1), false)
+  const reclaim = storage.reclaim
+  storage.reclaim = async () => {
+    assert.equal((await submit('late', uploadId)).errCode, 'ATTACHMENT_UNAVAILABLE')
+    throw new Error('in-flight upload')
+  }
+  await assert.rejects(attachmentModule.cleanupUpload(uploadId, storage, row.expiresAt), /in-flight upload/)
+  assert.equal(live.task_attachment_uploads[uploadId].state, 'cleaning')
+  assert.equal(objects.has(row.objectKey), true)
+  storage.reclaim = reclaim
+  assert.equal(await attachmentModule.cleanupUpload(uploadId, storage, row.expiresAt), true)
+  assert.equal(live.task_attachment_uploads[uploadId].state, 'cleaned')
+  assert.equal(objects.size, 0)
+  assert.deepEqual(live.task_submissions, {})
+})
+
+test('owner can block sensitive downloads and queue deletion while preserving review and manifest', async () => {
+  seed()
+  task('A', 'in_progress')
+  const { call, stage, complete, submit, storage, objects } = attachmentFixture()
+  const { uploadId } = await stage('sensitive')
+  await complete(uploadId)
+  const { submissionId } = (await submit('submitted', uploadId)).data
+  const input = { submissionId, attachmentId: uploadId, reason: '误传资料' }
+  const row = live.task_attachment_uploads[uploadId]
+  assert.equal(await attachmentModule.cleanupUpload(uploadId, storage, row.uploadUntil), false)
+  assert.equal((await call('two', 'removeSubmissionAttachment', input)).errCode, 'FORBIDDEN')
+  assert.equal((await call('one', 'reviewSubmission', { submissionId, decision: 'approve' })).errCode, 0)
+  const before = structuredClone(live.task_submissions[submissionId].attachments)
+  const removed = (await call('one', 'removeSubmissionAttachment', input)).data
+  assert.deepEqual((await call('one', 'removeSubmissionAttachment', input)).data, removed)
+  assert.equal(live.task_attachment_uploads[uploadId].encryptionKey, null)
+  assert.equal((await call('worker', 'downloadAttachment', input)).errCode, 'ATTACHMENT_REMOVED')
+  const history = (await call('worker', 'listSubmissions')).data.items[0]
+  assert.deepEqual(history.attachments, [removed])
+  assert.equal(history.attachmentRemovals, undefined)
+  assert.equal(history.reviewStatus, 'approved')
+  assert.deepEqual(live.task_submissions[submissionId].attachments, before)
+  assert.equal(await attachmentModule.cleanupUpload(uploadId, storage, row.uploadUntil), false)
+  const due = live.task_attachment_uploads[uploadId].cleanupAt
+  assert.deepEqual(await attachmentModule.cleanupAttachments(storage, due), { checked: 1, cleaned: 1, failed: 0 })
+  assert.equal(objects.size, 0)
+})
+
+test('an invalid second attachment rolls back the first attachment and the submission', async () => {
+  seed()
+  task('A', 'in_progress')
+  const { stage, complete, submit } = attachmentFixture()
+  const resultA = await stage('one')
+  const resultB = await stage('two')
+  const [first, second] = [resultA.uploadId, resultB.uploadId].sort()
+  await complete(first)
+  assert.equal((await submit('both', first, second)).errCode, 'ATTACHMENT_NOT_CONFIRMED')
+  assert.equal(live.task_attachment_uploads[first].state, 'confirmed')
+  assert.equal(live.tasks.A.status, 'in_progress')
+  assert.deepEqual(live.task_submissions, {})
+  await complete(second)
+  assert.equal((await submit('both', second, first)).errCode, 0)
+  assert.equal((await submit('both', first, second)).errCode, 0)
+  assert.equal(Object.keys(live.task_submissions).length, 1)
+})
+
+test('configured attachment limits apply to new writes while earlier registrations and submission retries survive', async t => {
+  seed()
+  task('A', 'in_progress')
+  const { call, stage, complete, submit } = attachmentFixture()
+  const limits = require(projectPath + 'attachments.config.json')
+  const defaults = { ...limits }
+  t.after(() => Object.assign(limits, defaults))
+  const first = await stage('first')
+  const second = await stage('second')
+  limits.maxFileBytes = 4
+  const denied = await call('worker', 'beginAttachmentUpload', { ...first.file, requestId: 'new' })
+  assert.equal(denied.errCode, 'ATTACHMENT_LIMIT_EXCEEDED')
+  assert.equal(denied.data.maxFileBytes, 4)
+  assert.deepEqual((await call('worker', 'beginAttachmentUpload', first.file)).data, first.upload)
+  assert.equal((await complete(first.uploadId)).errCode, 0)
+  assert.equal((await complete(second.uploadId)).errCode, 0)
+
+  limits.maxFilesPerSubmission = 1
+  const blocked = await submit('both', first.uploadId, second.uploadId)
+  assert.equal(blocked.errCode, 'ATTACHMENT_LIMIT_EXCEEDED')
+  assert.equal(blocked.data.maxFilesPerSubmission, 1)
+  assert.equal(live.task_attachment_uploads[first.uploadId].state, 'confirmed')
+  limits.maxFilesPerSubmission = 2
+  limits.maxTotalBytesPerSubmission = 9
+  const tooLarge = await submit('both', first.uploadId, second.uploadId)
+  assert.equal(tooLarge.errCode, 'ATTACHMENT_LIMIT_EXCEEDED')
+  assert.equal(tooLarge.data.maxTotalBytesPerSubmission, 9)
+  assert.equal(live.task_attachment_uploads[first.uploadId].state, 'confirmed')
+  limits.maxTotalBytesPerSubmission = 10
+  const accepted = await submit('both', first.uploadId, second.uploadId)
+  assert.equal(accepted.errCode, 0)
+  limits.maxFilesPerSubmission = 1
+  assert.deepEqual((await submit('both', first.uploadId, second.uploadId)).data, accepted.data)
+})
+
+test('a 4 MiB upload fits the ordinary cloud-object envelope and larger files are rejected at registration', async () => {
+  seed()
+  task('A', 'in_progress')
+  const { call, stage, complete } = attachmentFixture()
+  const bytes = 4 * 1024 * 1024
+  const fileContent = 'x'.repeat(bytes)
+  const refused = await call('worker', 'beginAttachmentUpload', {
+    requestId: 'oversize', fileName: 'large.bin', bytes: bytes + 1, contentType: 'application/octet-stream'
+  })
+  assert.equal(refused.errCode, 'ATTACHMENT_LIMIT_EXCEEDED')
+  assert.equal(refused.data.maxFileBytes, bytes)
+  assert.deepEqual(live.task_attachment_uploads, {})
+  const { uploadId } = await stage('at-limit', fileContent)
+  const base64 = Buffer.from(fileContent).toString('base64')
+  assert.ok(Buffer.byteLength(JSON.stringify({ taskId: 'A', uploadId, contentBase64: base64 })) < 6000000)
+  assert.equal((await complete(uploadId)).errCode, 0)
+})
+
+test('DCloud stores authenticated ciphertext rather than attachment contents', async t => {
+  const { nativeAttachmentStorage } = require(projectPath + 'attachment-storage')
+  const cloud = global.uniCloud
+  t.after(() => { global.uniCloud = cloud })
+  const objects = new Map()
+  global.uniCloud = {
+    getCloudInfos: () => [{ provider: 'alipay', spaceId: 'env-test' }],
+    async uploadFile({ cloudPath, fileContent }) {
+      const fileID = 'cloud://env-test/' + cloudPath
+      objects.set(fileID, fileContent)
+      return { fileID }
+    },
+    async downloadFile({ fileID }) { return { fileContent: objects.get(fileID) } }
+  }
+  const storage = nativeAttachmentStorage()
+  const id = storage.allocate('a'.repeat(32))
+  const otherId = storage.allocate('b'.repeat(32))
+  const key = '01'.repeat(32)
+  const payload = Buffer.from('test attachment plaintext')
+  await storage.write(id, payload, key)
+  const encrypted = objects.get(id)
+  assert.equal(encrypted.includes(payload), false)
+  assert.deepEqual(await storage.read(id, key), payload)
+  await assert.rejects(storage.read(id, '02'.repeat(32)), { code: 'ATTACHMENT_UNAVAILABLE' })
+  objects.set(otherId, encrypted)
+  await assert.rejects(storage.read(otherId, key), { code: 'ATTACHMENT_UNAVAILABLE' })
+  encrypted[encrypted.length - 1] ^= 1
+  await assert.rejects(storage.read(id, key), { code: 'ATTACHMENT_UNAVAILABLE' })
 })
