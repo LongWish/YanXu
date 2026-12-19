@@ -26,7 +26,7 @@ function query(tables, name, filter) {
     field: selection => { fields = Object.keys(selection); return chain },
     get: async () => {
       const rows = Object.values(tables[name]).filter(row =>
-        Object.entries(filter).every(([key, condition]) => matches(row[key], condition)))
+        Object.entries(filter).every(([key, condition]) => matches(key.split('.').reduce((value, part) => value?.[part], row), condition)))
       rows.sort((a, b) => {
         for (const [key, direction] of order) {
           if (a[key] !== b[key]) return (a[key] < b[key] ? -1 : 1) * (direction === 'asc' ? 1 : -1)
@@ -50,7 +50,9 @@ function source(tables, transactional) {
       return {
         doc: id => ({
           get: async () => ({ data: structuredClone(tables[name][id] ?? null) }),
-          update: async fields => Object.assign(tables[name][id], fields)
+          update: async fields => Object.assign(tables[name][id], fields),
+          set: async fields => { tables[name][id] = { ...structuredClone(fields), _id: id } },
+          remove: async () => { delete tables[name][id] }
         }),
         add: async row => {
           assert.ok(row._id)
@@ -127,6 +129,7 @@ function seed() {
   live = {
     projects: { p: { _id: 'p', name: '实验汇报', dueAt: 9000, revision: 0, createdBy: 'one' } },
     project_members: {}, tasks: {}, task_submissions: {}, task_attachment_uploads: {}, notifications: {},
+    workflow_preferences: {}, deletion_jobs: {},
     project_invites: { p: { _id: 'p', codeHash: hash('INVITE'), expiresAt: Date.now() + 60000 } },
     'uni-id-users': { two: { _id: 'two', nickname: '小陈' } }
   }
@@ -1128,4 +1131,152 @@ test('expired trash cannot be restored and an invalid reconnect makes no partial
   live.projects.p.deletedAt = Date.now() - 31 * 86400000
   assert.equal((await invoke('one', 'restoreProject', { projectId: 'p', revision: live.projects.p.revision })).errCode,
     'RESTORE_EXPIRED')
+})
+
+test('delivery material policy keeps old tasks strict and allows optional summary-only submissions', async () => {
+  seed()
+  task('A', 'in_progress')
+  const input = { taskId: 'A', requestId: 'result', summary: '实验小结' }
+  assert.equal((await invoke('worker', 'getTask', { taskId: 'A' })).data.requireDeliveryMaterials, true)
+  assert.equal((await invoke('worker', 'submitTask', input)).errCode, 'DELIVERY_MATERIALS_REQUIRED')
+  assert.equal((await invoke('worker', 'updateTaskPlan', {
+    taskId: 'A', version: 1, changes: { requireDeliveryMaterials: false }
+  })).errCode, 'FORBIDDEN')
+  assert.equal((await invoke('one', 'updateTaskPlan', {
+    taskId: 'A', version: 1, changes: { requireDeliveryMaterials: false }
+  })).errCode, 0)
+  const submission = await invoke('worker', 'submitTask', input)
+  assert.equal(submission.data.url, '')
+  assert.equal(submission.data.reviewStatus, 'pending')
+})
+
+test('user workflow defaults affect only new projects and personal projects start owner tasks automatically', async () => {
+  seed()
+  assert.equal((await invoke('one', 'setWorkflowPreferences', { workflow: { preset: 'personal' } })).errCode, 0)
+  assert.equal((await invoke('one', 'getProject', { projectId: 'p' })).data.workflow.preset, 'strict')
+  const { data: project } = await invoke('one', 'createProject', { requestId: 'personal', name: '计划', goal: '备考' })
+  assert.equal(project.workflow.preset, 'personal')
+  assert.equal((await invoke('one', 'rotateInvite', project)).errCode, 'PERSONAL_PROJECT')
+  const created = await invoke('one', 'createTask', { projectId: project.projectId, requestId: 'review', title: '复习',
+    deliverable: '复习笔记', acceptanceCriteria: '完成', dueAt: Date.now() + 3600000, requireDeliveryMaterials: false })
+  assert.equal(created.data.status, 'in_progress')
+  assert.equal(created.data.assigneeUid, 'one')
+  const outcome = await invoke('one', 'submitTask', { taskId: created.data.taskId, requestId: 'done', summary: '完成' })
+  assert.equal(outcome.data.completionMode, 'executor')
+  assert.equal(outcome.data.reviewStatus, 'approved')
+  assert.equal(outcome.data.confirmedBy, 'one')
+  assert.deepEqual(live.notifications, {})
+})
+
+test('workflow change keeps old manual submissions and only starts successors when both gates pass', async () => {
+  seed()
+  task('A', 'in_progress')
+  task('B', 'not_started', ['A'])
+  task('C', 'not_started')
+  const now = Date.now()
+  live.tasks.C.plannedStartAt = now + 100000
+  const { data: original } = await invoke('worker', 'submitTask', {
+    taskId: 'A', requestId: 'manual', summary: '完成', url: 'https://example.org'
+  })
+  const proposal = { projectId: 'p', workflow: { preset: 'automatic' } }
+  const { data: preview } = await invoke('one', 'previewProjectWorkflow', proposal)
+  assert.deepEqual(preview.eligibleTasks, [])
+  assert.equal((await invoke('one', 'setProjectWorkflow', { ...proposal, ...preview })).errCode, 0)
+  assert.equal((await invoke('one', 'setProjectWorkflow', { ...proposal, ...preview })).errCode, 'WORKFLOW_PREVIEW_STALE')
+  assert.equal(live.tasks.A.status, 'pending_review')
+  assert.equal((await invoke('one', 'reviewSubmission', { taskId: 'A', submissionId: original.submissionId, decision: 'approve' })).errCode, 0)
+  assert.equal(live.tasks.B.status, 'in_progress')
+  assert.equal((await tasks.runTaskAutomation(now)).started, 0)
+  assert.equal(live.tasks.C.status, 'not_started')
+  assert.equal((await tasks.runTaskAutomation(now + 100000)).started, 1)
+  assert.equal((await tasks.runTaskAutomation(now + 100001)).started, 0)
+  const started = Object.values(live.notifications).filter(row => row.type === 'task_auto_started')
+  assert.deepEqual(started.map(row => row.taskId), ['B', 'C'])
+})
+
+test('parallel executor confirmations start their common successor and notify only once', async () => {
+  seed()
+  live.projects.p.workflow = { preset: 'automatic', startMode: 'automatic', reviewMode: 'executor', notificationMode: 'standard' }
+  task('A', 'in_progress')
+  task('B', 'in_progress')
+  task('C', 'not_started', ['A', 'B'])
+  live.tasks.A.requireDeliveryMaterials = false
+  live.tasks.B.requireDeliveryMaterials = false
+  const confirm = taskId => invoke('worker', 'submitTask', { taskId, requestId: 'done', summary: '已经完成' })
+  const results = await Promise.all([confirm('A'), confirm('B')])
+  for (const result of results) assert.equal(result.data.reviewStatus, 'approved')
+  assert.equal(live.tasks.C.status, 'in_progress')
+  assert.equal((await tasks.runTaskAutomation()).started, 0)
+  const events = Object.values(live.notifications).filter(row => row.type === 'task_auto_started')
+  assert.deepEqual(events.map(row => row.taskId), ['C'])
+})
+
+test('executor-confirmed versions can be reconfirmed only by the assignee after prerequisites recover', async () => {
+  seed()
+  task('A', 'in_progress')
+  task('B', 'recheck', ['A'])
+  live.tasks.B.currentSubmissionId = 'self-version'
+  live.task_submissions['self-version'] = {
+    _id: 'self-version', taskId: 'B', submittedBy: 'worker', completionMode: 'executor', reviewStatus: 'approved'
+  }
+  const input = { taskId: 'B', version: 1, submissionId: 'self-version' }
+  assert.equal((await invoke('worker', 'confirmTaskRecheck', input)).errCode, 'PREREQUISITES_PENDING')
+  live.tasks.A.status = 'approved'
+  assert.equal((await invoke('one', 'reviewSubmission', { ...input, decision: 'approve' })).errCode, 'REVIEW_CONFLICT')
+  assert.equal((await invoke('worker', 'getTask', input)).data.canConfirmRecheck, true)
+  assert.equal((await invoke('worker', 'confirmTaskRecheck', input)).data.status, 'approved')
+  assert.equal(live.task_submissions['self-version'].reviewHistory[0].action, 'executor_recheck')
+})
+
+test('task purge leaves file references recoverable for retry and deletes them only after storage confirms', async t => {
+  seed()
+  task('A', 'in_progress')
+  const { processDeletionJobs } = require(projectPath + 'deletion-jobs')
+  const { stage, complete, submit, storage, objects } = attachmentFixture()
+  const { uploadId } = await stage('document')
+  await complete(uploadId)
+  const { submissionId } = (await submit('submitted', uploadId)).data
+  const preview = (await invoke('one', 'previewTaskRemoval', { taskId: 'A' })).data
+  const input = (await invoke('one', 'deleteTask', preview)).data
+  assert.equal((await invoke('one', 'purgeTask', input)).errCode, 'PURGE_NOT_DUE')
+  live.tasks.A.deletedAt -= 31 * 86400000
+  assert.equal((await invoke('two', 'purgeTask', input)).errCode, 'FORBIDDEN')
+  const { data: job } = await invoke('one', 'purgeTask', input)
+  assert.equal((await invoke('one', 'restoreTask', input)).errCode, 'PURGE_IN_PROGRESS')
+  assert.equal((await invoke('worker', 'getDeletionJob', job)).errCode, 'NOT_FOUND')
+  const reclaim = storage.reclaim
+  t.mock.method(console, 'error', () => {})
+  storage.reclaim = async () => { throw new Error('simulated storage failure') }
+  const now = Date.now()
+  await processDeletionJobs(storage, now)
+  assert.ok(live.task_submissions[submissionId])
+  assert.ok(live.task_attachment_uploads[uploadId])
+  assert.equal(objects.size, 1)
+  assert.equal((await invoke('one', 'getDeletionJob', job)).data.status, 'pending')
+  storage.reclaim = reclaim
+  for (let remaining = 0; remaining < 4; remaining++) await processDeletionJobs(storage, now + 301000)
+  assert.equal(live.tasks.A, undefined)
+  assert.equal(live.task_submissions[submissionId], undefined)
+  assert.equal(live.task_attachment_uploads[uploadId], undefined)
+  assert.equal(objects.size, 0)
+  assert.equal((await invoke('one', 'purgeTask', input)).data.status, 'completed')
+})
+
+test('project purge removes its own records and a stale create retry cannot recreate it', async () => {
+  seed()
+  const { processDeletionJobs } = require(projectPath + 'deletion-jobs')
+  const input = { requestId: 'project', name: '项目', goal: '测试' }
+  const project = (await invoke('one', 'createProject', input)).data
+  const { data: item } = await invoke('one', 'createTask', { projectId: project.projectId, requestId: 'draft', title: '草稿', draft: true })
+  const current = (await invoke('one', 'getProject', project)).data
+  const { data: deleted } = await invoke('one', 'deleteProject', current)
+  live.projects[project.projectId].deletedAt -= 31 * 86400000
+  const { data: job } = await invoke('one', 'purgeProject', deleted)
+  const now = Date.now()
+  for (let i = 0; i < 5; i++) await processDeletionJobs({ reclaim: async () => assert.fail('No files expected') }, now)
+  assert.equal((await invoke('one', 'getDeletionJob', job)).data.status, 'completed')
+  assert.equal(live.projects[project.projectId], undefined)
+  assert.equal(live.tasks[item.taskId], undefined)
+  assert.equal(live.projects.p._id, 'p')
+  assert.equal((await invoke('one', 'createProject', input)).errCode, 'RECORD_PURGED')
 })

@@ -4,6 +4,8 @@ const {
   isActiveMember, member, page, projectWrite,
   requireActiveProject, requiredText, restoreWindow, timestamp
 } = require('./db')
+const { eligibleStarts, preferenceCollection, userWorkflow, workflowInput, workflowOf } = require('./workflow')
+const { requireReusableTarget } = require('./deletion-jobs')
 
 function projectFields({ name, goal }) {
   return {
@@ -15,12 +17,19 @@ function projectFields({ name, goal }) {
 function projectView(project, role) {
   const { _id, name, goal, createdBy, startedAt, dueAt } = project
   return { projectId: _id, name, goal, createdBy, startedAt, dueAt: dueAt ?? null, revision: project.revision,
-    recheckPolicy: project.recheckPolicy ?? 'preserve', role }
+    recheckPolicy: project.recheckPolicy ?? 'preserve', workflow: workflowOf(project), role }
+}
+
+function workflowChange(project, input) {
+  const workflow = workflowInput(input.workflow)
+  ensure((workflowOf(project).preset === 'personal') === (workflow.preset === 'personal'),
+    'PERSONAL_PROJECT_TYPE_LOCKED', '已有项目不能在个人和协作类型之间转换')
+  return workflow
 }
 
 function deletedProjectView(project) {
   return { ...projectView(project, 'owner'), deletedAt: project.deletedAt,
-    restoreUntil: project.deletedAt + restoreWindow }
+    restoreUntil: project.deletedAt + restoreWindow, purgeJobId: project.purgeJobId ?? null }
 }
 
 async function memberPage(filter, input, withDeparture = false) {
@@ -72,7 +81,6 @@ module.exports = {
     const fields = { ...projectFields(input), dueAt: input.dueAt == null ? null : timestamp(input.dueAt) }
     const projectId = identifier(uid, createRequestId)
     const startedAt = Date.now()
-    const project = { _id: projectId, ...fields, createdBy: uid, startedAt, createRequestId, revision: 0 }
     const existing = async () => {
       const row = await getDoc(db, 'projects', projectId)
       if (!row) return null
@@ -81,6 +89,9 @@ module.exports = {
     }
     const previous = await existing()
     if (previous) return previous
+    await requireReusableTarget('project', projectId)
+    const workflow = input.workflow === undefined ? await userWorkflow(uid) : workflowInput(input.workflow)
+    const project = { _id: projectId, ...fields, createdBy: uid, startedAt, createRequestId, revision: 0, workflow }
     ensure(fields.dueAt === null || fields.dueAt > startedAt, 'INVALID_INPUT', '项目截止时间必须晚于创建时间')
     try {
       await inTransaction(async transaction => {
@@ -116,6 +127,44 @@ module.exports = {
     return projectView(project, row.role)
   },
 
+  async getWorkflowPreferences(uid) {
+    return { workflow: await userWorkflow(uid) }
+  },
+
+  async setWorkflowPreferences(uid, input) {
+    const workflow = workflowInput(input.workflow)
+    await db.collection(preferenceCollection).doc(uid).set({ workflow })
+    return { workflow }
+  },
+
+  async previewProjectWorkflow(uid, input) {
+    const projectId = requiredText(input.projectId, '项目 ID', 128)
+    await member(db, projectId, uid, ['owner'])
+    const project = await getDoc(db, 'projects', projectId)
+    requireActiveProject(project)
+    const workflow = workflowChange(project, input)
+    const eligible = workflow.startMode === 'automatic' && workflowOf(project).startMode !== 'automatic'
+      ? await eligibleStarts(projectId, Date.now()) : []
+    const live = await getDoc(db, 'projects', projectId)
+    ensure(live?.revision === project.revision, 'WORKFLOW_PREVIEW_STALE', '项目已更新，请重新预览')
+    return { workflow, revision: project.revision,
+      confirmation: identifier('project-workflow', uid, projectId, project.revision, workflow),
+      eligibleTasks: eligible.map(({ _id, title }) => ({ taskId: _id, title })) }
+  },
+
+  async setProjectWorkflow(uid, input) {
+    const projectId = requiredText(input.projectId, '项目 ID', 128)
+    return projectWrite(projectId, async (transaction, project) => {
+      await member(transaction, projectId, uid, ['owner'])
+      const workflow = workflowChange(project, input)
+      ensure(input.revision === project.revision - 1 &&
+        input.confirmation === identifier('project-workflow', uid, projectId, input.revision, workflow),
+      'WORKFLOW_PREVIEW_STALE', '项目或配置已更新，请重新预览')
+      await transaction.collection('projects').doc(projectId).update({ workflow })
+      return projectView({ ...project, workflow }, 'owner')
+    })
+  },
+
   async deleteProject(uid, input) {
     const projectId = requiredText(input.projectId, '项目 ID', 128)
     return projectWrite(projectId, async (transaction, project) => {
@@ -141,6 +190,7 @@ module.exports = {
     return projectWrite(projectId, async (transaction, project) => {
       await member(transaction, projectId, uid, ['owner'])
       ensure(project.deletedAt, 'PROJECT_NOT_DELETED', '项目不在回收站')
+      ensure(!project.purgeJobId, 'PURGE_IN_PROGRESS', '项目正在永久清理')
       ensure(project.revision - 1 === input.revision, 'VERSION_CONFLICT', '项目已更新，请刷新')
       ensure(Date.now() < project.deletedAt + restoreWindow, 'RESTORE_EXPIRED', '项目已超过可恢复期限')
       await transaction.collection('projects').doc(projectId).update({ deletedAt: null, deletedBy: null })
@@ -197,8 +247,9 @@ module.exports = {
   async rotateInvite(uid, { projectId }) {
     projectId = requiredText(projectId, '项目 ID', 128)
     const code = randomBytes(9).toString('hex').toUpperCase()
-    return projectWrite(projectId, async transaction => {
+    return projectWrite(projectId, async (transaction, project) => {
       await member(transaction, projectId, uid, ['owner'])
+      ensure(workflowOf(project).preset !== 'personal', 'PERSONAL_PROJECT', '个人项目不能邀请成员')
       const expiresAt = Date.now() + 7 * 86400000
       await transaction.collection('project_invites').doc(projectId).set({ codeHash: hash(code), expiresAt })
       return { projectId, code, expiresAt }
@@ -210,6 +261,7 @@ module.exports = {
     const { items: [invite] } = await page('project_invites', { codeHash }, { limit: 1 })
     ensure(invite && invite.expiresAt > Date.now(), 'INVITE_INVALID', '请向组长获取新的邀请码')
     return projectWrite(invite._id, async (transaction, project) => {
+      ensure(workflowOf(project).preset !== 'personal', 'INVITE_INVALID', '请向组长获取新的邀请码')
       const live = await getDoc(transaction, 'project_invites', invite._id)
       ensure(live && live.codeHash === codeHash && live.expiresAt > Date.now(),
         'INVITE_INVALID', '请向组长获取新的邀请码')
@@ -250,8 +302,9 @@ module.exports = {
   async transferProjectOwner(uid, input) {
     const projectId = requiredText(input.projectId, '项目 ID', 128)
     const targetUid = requiredText(input.uid, '接任成员 ID', 128)
-    return projectWrite(projectId, async transaction => {
+    return projectWrite(projectId, async (transaction, project) => {
       const owner = await member(transaction, projectId, uid, ['owner'])
+      ensure(workflowOf(project).preset !== 'personal', 'PERSONAL_PROJECT', '个人项目不能转让')
       const successor = await member(transaction, projectId, targetUid, ['admin', 'member'])
       const memberships = transaction.collection('project_members')
       await memberships.doc(owner._id).update({ role: 'member' })

@@ -1,6 +1,7 @@
 const uniIdCommon = require('uni-id-common')
 const projects = require('./projects')
-const tasks = require('./tasks')
+const { runTaskAutomation, ...tasks } = require('./tasks')
+const { methods: deletionMethods, processDeletionJobs } = require('./deletion-jobs')
 const { cleanupAttachments } = require('./attachments')
 const { BusinessError, activeMemberStatus, command, db, ensure, getDoc, member, page, requiredText } = require('./db')
 
@@ -91,7 +92,11 @@ function authenticated(method) {
 }
 
 module.exports = Object.fromEntries(
-  Object.entries({ ...projects, ...tasks, ...notifications })
+  Object.entries({ ...projects, ...tasks, ...notifications, ...deletionMethods })
     .map(([name, method]) => [name, authenticated(method)])
 )
-module.exports._timing = () => cleanupAttachments()
+module.exports._timing = async () => {
+  const results = await Promise.allSettled([runTaskAutomation(), processDeletionJobs(), cleanupAttachments()])
+  for (const result of results) if (result.status === 'rejected') throw result.reason
+  return results.map(result => result.value)
+}

@@ -7,7 +7,7 @@
   },
   "cloudfunction-config": {
     "triggers": [
-      { "name": "attachmentCleanup", "type": "timer", "config": "0 0 * * * * *" }
+      { "name": "attachmentCleanup", "type": "timer", "config": "0 */10 * * * * *" }
     ]
   }
 }

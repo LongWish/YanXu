@@ -225,7 +225,7 @@ function createAttachmentMethods({ taskWrite, readTask, requireSubmissionReady }
 async function cleanupUpload(uploadId, storage = nativeAttachmentStorage(), now = Date.now()) {
   const row = await inTransaction(async transaction => {
     const current = await getDoc(transaction, collection, uploadId)
-    if (!current || ['cleaned', 'consumed'].includes(current.state) || current.uploadUntil + writeGrace > now) return null
+    if (!current || current.purgeJobId || ['cleaned', 'consumed'].includes(current.state) || current.uploadUntil + writeGrace > now) return null
     if (current.state === 'cleaning') {
       if (current.submissionId) {
         const submission = await getDoc(transaction, 'task_submissions', current.submissionId)
@@ -247,7 +247,7 @@ async function cleanupUpload(uploadId, storage = nativeAttachmentStorage(), now 
   await storage.reclaim(row.objectKey)
   await inTransaction(async transaction => {
     const current = await getDoc(transaction, collection, uploadId)
-    if (current?.state !== row.state) return
+    if (current?.state !== row.state || current.purgeJobId) return
     await transaction.collection(collection).doc(uploadId).update({ state: 'cleaned', cleanedAt: Date.now(), cleanupAt: null })
   })
   return true

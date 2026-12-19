@@ -10,9 +10,11 @@
     "startedAt": {"bsonType":"timestamp"},
     "dueAt": {"bsonType":["timestamp","null"]},
     "recheckPolicy": {"bsonType":"string","enum":["preserve","automatic","owner_confirmation"]},
+    "workflow": {"bsonType":"object"},
     "createRequestId": {"bsonType":"string"},
     "revision": {"bsonType":"int","minimum":0},
     "deletedAt": {"bsonType":["timestamp","null"]},
-    "deletedBy": {"bsonType":["string","null"]}
+    "deletedBy": {"bsonType":["string","null"]},
+    "purgeJobId": {"bsonType":"string"}
   }
 }

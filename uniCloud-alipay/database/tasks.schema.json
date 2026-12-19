@@ -13,6 +13,7 @@
     "dueAt": {"bsonType":["timestamp","null"]},
     "plannedStartAt": {"bsonType":["timestamp","null"]},
     "deliverable": {"bsonType":"string"},
+    "requireDeliveryMaterials": {"bsonType":"bool"},
     "acceptanceCriteria": {"bsonType":"string"},
     "prerequisiteIds": {"bsonType":"array","items":{"bsonType":"string"}},
     "status": {"bsonType":"string","enum":["draft","not_started","in_progress","pending_review","changes_requested","approved","recheck"]},
@@ -27,6 +28,7 @@
     "pendingSince": {"bsonType":["timestamp","null"]},
     "deletedAt": {"bsonType":["timestamp","null"]},
     "deletedBy": {"bsonType":["string","null"]},
-    "detachedSuccessorIds": {"bsonType":"array","items":{"bsonType":"string"}}
+    "detachedSuccessorIds": {"bsonType":"array","items":{"bsonType":"string"}},
+    "purgeJobId": {"bsonType":"string"}
   }
 }

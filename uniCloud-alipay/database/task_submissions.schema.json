@@ -41,6 +41,9 @@
       }
     },
     "reviewStatus": {"bsonType":"string","enum":["pending","approved","returned","withdrawn"]},
+    "completionMode": {"bsonType":"string","enum":["manual","executor"]},
+    "confirmedBy": {"bsonType":"string"},
+    "confirmedAt": {"bsonType":"timestamp"},
     "statusBeforeSubmission": {"bsonType":"string","enum":["in_progress","changes_requested"]},
     "withdrawnAt": {"bsonType":"timestamp"},
     "reviewedBy": {"bsonType":"string"},

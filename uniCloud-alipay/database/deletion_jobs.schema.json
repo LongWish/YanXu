@@ -1,0 +1,17 @@
+{
+  "bsonType":"object",
+  "permission":{"read":false,"create":false,"update":false,"delete":false,"count":false},
+  "required":["scope","targetId","projectId","requestedBy","requestedAt","status","nextAttemptAt"],
+  "properties": {
+    "_id":{"bsonType":"string"},
+    "scope":{"bsonType":"string","enum":["task","project"]},
+    "targetId":{"bsonType":"string"},
+    "projectId":{"bsonType":"string"},
+    "requestedBy":{"bsonType":"string"},
+    "requestedAt":{"bsonType":"timestamp"},
+    "status":{"bsonType":"string","enum":["pending","completed"]},
+    "nextAttemptAt":{"bsonType":"timestamp"},
+    "completedAt":{"bsonType":"timestamp"},
+    "lastError":{"bsonType":["string","null"]}
+  }
+}
