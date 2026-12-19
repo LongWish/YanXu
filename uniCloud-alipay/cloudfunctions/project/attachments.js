@@ -190,6 +190,7 @@ function createAttachmentMethods({ taskWrite, readTask, requireSubmissionReady }
       const bytes = await storage.read(attachment.objectKey, upload.encryptionKey)
       verifyContent(attachment, bytes)
       await member(db, task.projectId, uid)
+      await readTask(db, task._id)
       availableAttachment(await getDoc(db, 'task_submissions', submissionId), task._id, attachmentId)
       return { ...attachmentView(attachment), contentBase64: bytes.toString('base64') }
     },

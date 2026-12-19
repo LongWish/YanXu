@@ -1019,3 +1019,113 @@ test('DCloud stores authenticated ciphertext rather than attachment contents', a
   encrypted[encrypted.length - 1] ^= 1
   await assert.rejects(storage.read(id, key), { code: 'ATTACHMENT_UNAVAILABLE' })
 })
+
+test('deleting a task disconnects editable successors and restores only explicitly requested lines', async () => {
+  seed()
+  task('A', 'not_started')
+  task('B', 'not_started', ['A'])
+  task('C', 'draft', ['A'])
+  const { data: preview } = await invoke('two', 'previewTaskRemoval', { taskId: 'A' })
+  assert.equal(preview.canConfirm, true)
+  assert.deepEqual(preview.successors.map(row => row.taskId), ['B', 'C'])
+  assert.equal((await invoke('worker', 'deleteTask', preview)).errCode, 'FORBIDDEN')
+  const { data: deleted } = await invoke('two', 'deleteTask', preview)
+  assert.deepEqual(deleted.detachedSuccessorIds, ['B', 'C'])
+  assert.deepEqual(live.tasks.B.prerequisiteIds, [])
+  assert.deepEqual(live.tasks.C.prerequisiteIds, [])
+  assert.equal((await invoke('worker', 'getTask', { taskId: 'A' })).errCode, 'NOT_FOUND')
+  assert.deepEqual((await invoke('worker', 'listMyTasks', {})).data.items.map(row => row.taskId), ['B'])
+  assert.deepEqual((await invoke('worker', 'getProjectProgress', { projectId: 'p' })).data.total, 1)
+  assert.equal((await invoke('worker', 'listDeletedTasks', { projectId: 'p' })).errCode, 'FORBIDDEN')
+  const { data: recycleBin } = await invoke('one', 'listDeletedTasks', { projectId: 'p' })
+  assert.equal(recycleBin.items[0].restoreUntil, deleted.deletedAt + 30 * 86400000)
+  assert.deepEqual(Object.values(live.notifications).map(row => row.type), ['dependencies_changed', 'task_unlocked'])
+  const { data: restored } = await invoke('one', 'restoreTask', {
+    taskId: 'A', version: deleted.version, reconnectSuccessorIds: ['B']
+  })
+  assert.deepEqual(restored.detachedSuccessorIds, ['C'])
+  assert.deepEqual(live.tasks.B.prerequisiteIds, ['A'])
+  assert.deepEqual(live.tasks.C.prerequisiteIds, [])
+  assert.equal((await invoke('worker', 'getTask', { taskId: 'B' })).data.status, 'waiting')
+})
+
+test('removal confirmations bind the action and reject stale plans or locked successors before writing', async () => {
+  seed()
+  task('A', 'not_started')
+  task('B', 'pending_review', ['A'])
+  task('C', 'not_started', ['A'])
+  const { data: preview } = await invoke('one', 'previewTaskRemoval', { taskId: 'A' })
+  assert.equal(preview.canConfirm, false)
+  assert.deepEqual(preview.blockingTasks.map(row => row.taskId), ['B'])
+  const before = structuredClone(live)
+  assert.equal((await invoke('one', 'deleteTask', preview)).errCode, 'TASK_SUCCESSORS_LOCKED')
+  assert.equal((await invoke('one', 'withdrawTaskPublication', preview)).errCode, 'TASK_REMOVAL_STALE')
+  assert.deepEqual(live, before)
+  assert.equal((await invoke('one', 'setRecheckPolicy', { projectId: 'p', recheckPolicy: 'automatic' })).errCode, 0)
+  assert.equal((await invoke('one', 'deleteTask', preview)).errCode, 'TASK_REMOVAL_STALE')
+})
+
+test('withdrawing an unstarted publication returns it to draft and keeps draft dependencies', async () => {
+  seed()
+  task('A', 'not_started')
+  task('B', 'not_started', ['A'])
+  task('C', 'draft', ['A'])
+  const { data: preview } = await invoke('one', 'previewTaskRemoval', { taskId: 'A', action: 'withdraw_publication' })
+  const result = await invoke('one', 'withdrawTaskPublication', preview)
+  assert.equal(result.errCode, 0)
+  assert.equal(result.data.status, 'draft')
+  assert.deepEqual(result.data.detachedSuccessorIds, ['B'])
+  assert.deepEqual(live.tasks.B.prerequisiteIds, [])
+  assert.deepEqual(live.tasks.C.prerequisiteIds, ['A'])
+  assert.equal((await invoke('one', 'listDeletedTasks', { projectId: 'p' })).data.items.length, 0)
+})
+
+test('project deletion hides tasks, versions and notifications, invalidates invites, and restores existing attachments', async () => {
+  seed()
+  task('A', 'in_progress')
+  const { stage, complete, submit, call, objects } = attachmentFixture()
+  const { uploadId } = await stage('document')
+  await complete(uploadId)
+  const { submissionId } = (await submit('one', uploadId)).data
+  const attachment = { attachmentId: uploadId, submissionId }
+  live.notifications.n = { _id: 'n', projectId: 'p', taskId: 'A', recipientUid: 'worker', createdAt: 1, readAt: 1 }
+  const { data: { revision } } = await invoke('one', 'getProject', { projectId: 'p' })
+  assert.equal((await invoke('two', 'deleteProject', { projectId: 'p', revision })).errCode, 'FORBIDDEN')
+  const { data: deleted } = await invoke('one', 'deleteProject', { projectId: 'p', revision })
+  assert.equal((await invoke('worker', 'getTask', { taskId: 'A' })).errCode, 'PROJECT_DELETED')
+  assert.equal((await invoke('worker', 'listMyProjects', {})).data.items.length, 0)
+  assert.equal((await invoke('worker', 'listMyTasks', { view: 'pending_review' })).data.items.length, 0)
+  assert.equal((await invoke('worker', 'listMyNotifications', {})).data.items.length, 0)
+  assert.equal((await invoke('worker', 'markRead', { notificationId: 'n' })).errCode, 'PROJECT_DELETED')
+  assert.equal((await call('worker', 'downloadAttachment', attachment)).errCode, 'PROJECT_DELETED')
+  assert.equal((await call('one', 'reviewSubmission', { submissionId, decision: 'approve' })).errCode, 'PROJECT_DELETED')
+  assert.equal((await invoke('new', 'joinProject', { code: 'INVITE' })).errCode, 'INVITE_INVALID')
+  assert.equal(objects.size, 1)
+  assert.equal((await invoke('worker', 'listDeletedProjects', {})).data.items.length, 0)
+  assert.equal((await invoke('one', 'listDeletedProjects', {})).data.items.length, 1)
+  assert.equal((await invoke('one', 'restoreProject', { projectId: 'p', revision })).errCode, 'VERSION_CONFLICT')
+  assert.equal((await invoke('one', 'restoreProject', { projectId: 'p', revision: deleted.revision })).errCode, 0)
+  assert.equal((await invoke('new', 'joinProject', { code: 'INVITE' })).errCode, 'INVITE_INVALID')
+  assert.equal((await invoke('worker', 'listMyNotifications', {})).data.items.length, 1)
+  assert.equal((await call('worker', 'downloadAttachment', attachment)).errCode, 0)
+})
+
+test('expired trash cannot be restored and an invalid reconnect makes no partial write', async () => {
+  seed()
+  task('A', 'not_started')
+  task('B', 'not_started', ['A'])
+  const { data: preview } = await invoke('one', 'previewTaskRemoval', { taskId: 'A' })
+  const { data: deleted } = await invoke('one', 'deleteTask', preview)
+  live.tasks.B.status = 'in_progress'
+  const failed = await invoke('one', 'restoreTask', {
+    taskId: 'A', version: deleted.version, reconnectSuccessorIds: ['B']
+  })
+  assert.equal(failed.errCode, 'TASK_RESTORE_SUCCESSOR')
+  assert.equal(live.tasks.A.deletedAt, deleted.deletedAt)
+  assert.deepEqual(live.tasks.B.prerequisiteIds, [])
+  live.tasks.A.deletedAt = Date.now() - 31 * 86400000
+  assert.equal((await invoke('one', 'restoreTask', { taskId: 'A', version: deleted.version })).errCode, 'RESTORE_EXPIRED')
+  live.projects.p.deletedAt = Date.now() - 31 * 86400000
+  assert.equal((await invoke('one', 'restoreProject', { projectId: 'p', revision: live.projects.p.revision })).errCode,
+    'RESTORE_EXPIRED')
+})

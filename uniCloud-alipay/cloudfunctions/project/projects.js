@@ -1,8 +1,8 @@
 const { randomBytes } = require('crypto')
 const {
-  activeMemberStatus, all, command, db, ensure, getDoc, hash, identifier, inTransaction,
+  activeMemberStatus, activeRecord, all, command, db, ensure, getDoc, hash, identifier, inTransaction,
   isActiveMember, member, page, projectWrite,
-  requiredText, timestamp
+  requireActiveProject, requiredText, restoreWindow, timestamp
 } = require('./db')
 
 function projectFields({ name, goal }) {
@@ -14,8 +14,13 @@ function projectFields({ name, goal }) {
 
 function projectView(project, role) {
   const { _id, name, goal, createdBy, startedAt, dueAt } = project
-  return { projectId: _id, name, goal, createdBy, startedAt, dueAt: dueAt ?? null,
+  return { projectId: _id, name, goal, createdBy, startedAt, dueAt: dueAt ?? null, revision: project.revision,
     recheckPolicy: project.recheckPolicy ?? 'preserve', role }
+}
+
+function deletedProjectView(project) {
+  return { ...projectView(project, 'owner'), deletedAt: project.deletedAt,
+    restoreUntil: project.deletedAt + restoreWindow }
 }
 
 async function memberPage(filter, input, withDeparture = false) {
@@ -47,6 +52,7 @@ async function depart(projectId, actorUid, targetUid, status) {
     // projectWrite fences assignments and approvals before checking outstanding work.
     const unfinished = await all('tasks', {
       projectId, assigneeUid: targetUid,
+      deletedAt: activeRecord(),
       status: command.in(['not_started', 'in_progress', 'changes_requested', 'pending_review', 'recheck'])
     })
     ensure(unfinished.length === 0, 'MEMBER_HAS_UNFINISHED_TASKS', '请先完成审核或交接未通过的任务', {
@@ -97,7 +103,7 @@ module.exports = {
     const result = await page('project_members', filter, input, [['joinedAt', 'desc']])
     const items = await Promise.all(result.items.map(async row => {
       const project = await getDoc(db, 'projects', row.projectId)
-      return project && projectView(project, row.role)
+      return project && !project.deletedAt && projectView(project, row.role)
     }))
     return { items: items.filter(Boolean), nextOffset: result.nextOffset }
   },
@@ -106,8 +112,40 @@ module.exports = {
     projectId = requiredText(projectId, '项目 ID', 128)
     const row = await member(db, projectId, uid)
     const project = await getDoc(db, 'projects', projectId)
-    ensure(project, 'NOT_FOUND', '项目不存在')
+    requireActiveProject(project)
     return projectView(project, row.role)
+  },
+
+  async deleteProject(uid, input) {
+    const projectId = requiredText(input.projectId, '项目 ID', 128)
+    return projectWrite(projectId, async (transaction, project) => {
+      await member(transaction, projectId, uid, ['owner'])
+      ensure(!project.deletedAt, 'PROJECT_DELETED', '项目已删除')
+      ensure(project.revision - 1 === input.revision, 'VERSION_CONFLICT', '项目已更新，请刷新')
+      const deletedAt = Date.now()
+      const fields = { deletedAt, deletedBy: uid }
+      await transaction.collection('projects').doc(projectId).update(fields)
+      const invite = await getDoc(transaction, 'project_invites', projectId)
+      if (invite) await transaction.collection('project_invites').doc(projectId).update({ expiresAt: deletedAt })
+      return deletedProjectView({ ...project, ...fields })
+    }, { includeDeleted: true })
+  },
+
+  async listDeletedProjects(uid, input) {
+    const result = await page('projects', { deletedBy: uid, deletedAt: command.gt(0) }, input, [['deletedAt', 'desc']])
+    return { ...result, items: result.items.map(deletedProjectView) }
+  },
+
+  async restoreProject(uid, input) {
+    const projectId = requiredText(input.projectId, '项目 ID', 128)
+    return projectWrite(projectId, async (transaction, project) => {
+      await member(transaction, projectId, uid, ['owner'])
+      ensure(project.deletedAt, 'PROJECT_NOT_DELETED', '项目不在回收站')
+      ensure(project.revision - 1 === input.revision, 'VERSION_CONFLICT', '项目已更新，请刷新')
+      ensure(Date.now() < project.deletedAt + restoreWindow, 'RESTORE_EXPIRED', '项目已超过可恢复期限')
+      await transaction.collection('projects').doc(projectId).update({ deletedAt: null, deletedBy: null })
+      return projectView(project, 'owner')
+    }, { includeDeleted: true })
   },
 
   async updateProject(uid, input) {
@@ -119,7 +157,8 @@ module.exports = {
       if (Number.isFinite(fields.dueAt)) {
         ensure(fields.dueAt > project.startedAt, 'INVALID_INPUT', '项目截止时间必须晚于开始时间')
         if (project.dueAt == null || fields.dueAt < project.dueAt) {
-          const tasks = await all('tasks', { projectId, dueAt: command.gt(fields.dueAt), status: command.neq('draft') })
+          const tasks = await all('tasks', { projectId, deletedAt: activeRecord(),
+            dueAt: command.gt(fields.dueAt), status: command.neq('draft') })
           ensure(tasks.length === 0, 'DEADLINE_CONFLICT', '有已派发任务晚于新的项目截止时间',
             { tasks: tasks.map(({ _id, title, dueAt }) => ({ taskId: _id, title, dueAt })) })
         }
@@ -169,7 +208,7 @@ module.exports = {
   async joinProject(uid, { code }) {
     const codeHash = hash(requiredText(code, '邀请码', 128).toUpperCase())
     const { items: [invite] } = await page('project_invites', { codeHash }, { limit: 1 })
-    ensure(invite, 'INVITE_INVALID', '请向组长获取新的邀请码')
+    ensure(invite && invite.expiresAt > Date.now(), 'INVITE_INVALID', '请向组长获取新的邀请码')
     return projectWrite(invite._id, async (transaction, project) => {
       const live = await getDoc(transaction, 'project_invites', invite._id)
       ensure(live && live.codeHash === codeHash && live.expiresAt > Date.now(),

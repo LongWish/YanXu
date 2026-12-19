@@ -8,12 +8,16 @@ function notificationView({ _id, eventKey, recipientUid, ...message }) {
   return { ...message, notificationId: _id, readAt: message.readAt ?? null }
 }
 
-async function namesById(collection, ids, field) {
+async function notificationReferences(collection, ids, fields) {
   if (!ids.length) return new Map()
   const keys = [...new Set(ids)]
   const { data } = await db.collection(collection).where({ _id: command.in(keys) })
-    .field({ _id: true, [field]: true }).limit(keys.length).get()
-  return new Map(data.map(row => [row._id, row[field]]))
+    .field({ _id: true, deletedAt: true, ...fields }).limit(keys.length).get()
+  return new Map(data.map(row => [row._id, row]))
+}
+
+function hiddenTask(task) {
+  return task?.deletedAt || task?.status === 'draft'
 }
 
 const notifications = {
@@ -25,17 +29,18 @@ const notifications = {
       .where({ uid, projectId: command.in(projectIds), status: activeMemberStatus() })
       .field({ projectId: true }).limit(projectIds.length).get()
     const visibleProjects = new Set(memberships.map(row => row.projectId))
-    const visible = result.items.filter(row => visibleProjects.has(row.projectId))
+    const candidates = result.items.filter(row => visibleProjects.has(row.projectId))
     const [projects, tasks] = await Promise.all([
-      namesById('projects', visible.map(row => row.projectId), 'name'),
-      namesById('tasks', visible.map(row => row.taskId), 'title')
+      notificationReferences('projects', candidates.map(row => row.projectId), { name: true }),
+      notificationReferences('tasks', candidates.map(row => row.taskId), { title: true, status: true })
     ])
+    const visible = candidates.filter(row => !projects.get(row.projectId)?.deletedAt && !hiddenTask(tasks.get(row.taskId)))
     return {
       ...result,
       items: visible.map(row => ({
         ...notificationView(row),
-        projectName: projects.get(row.projectId) ?? null,
-        taskTitle: tasks.get(row.taskId) ?? null
+        projectName: projects.get(row.projectId)?.name ?? null,
+        taskTitle: tasks.get(row.taskId)?.title ?? null
       }))
     }
   },
@@ -45,6 +50,9 @@ const notifications = {
     const message = await getDoc(db, 'notifications', notificationId)
     ensure(message && message.recipientUid === uid, 'NOT_FOUND', '消息不存在')
     await member(db, message.projectId, uid)
+    if (message.taskId) {
+      ensure(!hiddenTask(await getDoc(db, 'tasks', message.taskId)), 'NOT_FOUND', '消息关联的任务已不可见')
+    }
     if (message.readAt !== undefined) return notificationView(message)
     const readAt = Date.now()
     const result = await db.collection('notifications').where({

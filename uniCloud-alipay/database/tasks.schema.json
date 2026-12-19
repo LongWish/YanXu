@@ -24,6 +24,9 @@
     "progressNote": {"bsonType":"string"},
     "progressUpdatedAt": {"bsonType":"timestamp"},
     "currentSubmissionId": {"bsonType":["string","null"]},
-    "pendingSince": {"bsonType":["timestamp","null"]}
+    "pendingSince": {"bsonType":["timestamp","null"]},
+    "deletedAt": {"bsonType":["timestamp","null"]},
+    "deletedBy": {"bsonType":["string","null"]},
+    "detachedSuccessorIds": {"bsonType":"array","items":{"bsonType":"string"}}
   }
 }

@@ -14,5 +14,16 @@
       ],
       "MgoIsUnique": true
     }
+  },
+  {
+    "IndexName": "deleted_by_time",
+    "MgoKeySchema": {
+      "MgoIndexKeys": [
+        {"Name": "deletedBy", "Direction": "1"},
+        {"Name": "deletedAt", "Direction": "-1"},
+        {"Name": "_id", "Direction": "1"}
+      ],
+      "MgoIsUnique": false
+    }
   }
 ]
