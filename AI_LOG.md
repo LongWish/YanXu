@@ -302,3 +302,49 @@
 ## 43 保存 H5 个人画布布局
 
 - **实现与验证** 用 Codex 在拖动松手后按账号和项目保存最终坐标，「一键整理」重置个人布局。用 HBuilderX 和 Chrome 在 `yanxu` 示例上验证切换页面、刷新、重置与依赖回读，33 项回归通过。
+
+## 44 前端对齐后端并补全员协作头像与视觉
+
+- **任务与工具** 负责前端，先读 `PRDs/` 六份文档和 `project` 云对象源码对齐后端进度，再对照参考站点与 `coder-z-xm/-`（知序·笔记系统）的视觉。用 Codex、Node.js、`node --check` 完成。
+- **提示要点** 找出后端已返回但前端未展示的字段，补上「头像」增强多人协作辨识，再优化管理端视觉风格。
+- **方案与处理** 核对发现后端 `listMembers` 已返回 `avatar`（`avatar_file` 或 `avatar`），但前端只在账户页显示本人头像、其余场景全用纯文字署名。新增 `member-avatar`（圆形头像 + 无图时按昵称首字着色兜底 + 角色描边）和 `avatar-stack`（重叠头像堆）两个组件，`project.js` 增加 `avatarUrl` / `memberDirectory` 归一化工具；接入账户页、管理端（顶栏当前用户、任务列表、任务查看器的执行人与审核人、成果审核队列提交人、成员列表）、手机工作台（项目分工列表与网络图节点）、任务详情（负责人、审核人、各版本提交人）与计划图节点。管理端任务列表加状态描边、角色/状态徽标着色。
+- **哪里错了 / 哪里不可靠** uni-id 的 `avatar_file` 是对象而 `avatar` 可能是字符串，直接绑定会取错地址，统一用 `avatarUrl` 归一化；重叠头像需白色描边隔开才能看清，否则叠在一起。本机无项目 `node_modules`，未跑 HBuilderX 的 H5 编译，仅做脚本语法检查和 33 项回归。
+- **最终怎么改** 按上述接入并统一取 `avatar_file.url || avatar`。33 项回归通过，改动文件的 `<script>` 块全部通过 `node --check`；H5 编译与真机视觉待 HBuilderX 复验。
+
+## 45 前端视觉系统重做（软绿空气感）
+
+- **任务与工具** 按用户预览图目标，把研序前端从原来的深绿扁平改版为一套「浅薄荷绿 / 奶油白、空气感、大圆角卡片」的成熟视觉。用 Codex、Node.js、HBuilderX CLI 完成。
+- **方案与处理** 全量重写设计令牌 `styles/yanxu.scss`（草绿 `#2f9e68`、暖纸底 `#eef5ef`、墨绿文字 `#1f2c26`、分层阴影 + 边缘高光、大圆角），并重写共享样式 `pages/workspace.scss`、登录页 `yanxu-auth.scss`、管理端 `manage/index.vue` 整段样式、两个画布组件 `plan-graph` / `task-network`、全局 `App.vue` / `pages.json`，同步头像组件色板与角色描边。管理端顶栏由深色改为浅色白底 + 渐变 Logo 块，任务列表/查看器/成员/审核队列统一为柔和卡片与状态圆标。
+- **哪里错了 / 哪里不可靠** 旧令牌里的 `$mint`、`$shadow` 被更名/删除后，`task-network.vue`、`yanxu-auth.scss`、`task/detail.vue` 仍引用会编译报错，逐处改为 `$accent-wash` / `$shadow-sm`。之前曾按「知序」做过一版翡翠+暖纸方案，后按用户新目标推倒重做。
+- **最终怎么改** 统一替换为新色板并修掉所有旧变量引用。33 项回归通过，脚本语法检查通过，HBuilderX CLI `launch web --compile` 编译成功；真机/H5 视觉待用户运行确认。
+
+## 46 前端对齐后端新增功能（工作流 / 附件 / 回收站 / 永久删除）
+
+- **任务与工具** 对齐队友推送到 `main`（`f5561c9`）的四块后端新功能，按接口表在前端接入。用 Codex、Node.js、HBuilderX CLI 完成。
+- **方案与处理** 服务层补 `workflowPresets`、`notificationLabels`（含 `task_auto_started` 等）。工作流：账户页加新项目默认预设（`get/setWorkflowPreferences`），管理端新建/设置项目加预设选择（`previewProjectWorkflow`→`setProjectWorkflow`，切自动开工前弹确认），任务详情加执行人复核（`confirmTaskRecheck`）。附件：任务提交表单加 `uni.chooseFile`→`beginAttachmentUpload`→`uploadAttachment`（Base64），提交传 `uploadIds`；成果历史显示附件并 `downloadAttachment`（H5 用 Blob 下载，App 用文件系统保存）；管理端任务编辑加「必须附交付材料」开关（`requireDeliveryMaterials`）。回收站与永久删除：管理端新增「回收站」页（`listDeletedProjects`/`listDeletedTasks` + `restoreProject`/`restoreTask` + `purgeProject`/`purgeTask`），任务查看器加「删除任务」「撤回派发」（`previewTaskRemoval` 预览确认），项目设置加「删除项目」。
+- **哪里错了 / 哪里不可靠** 交付材料开关只在草稿/未开工任务可改，进行中/待修改只允许延期，故只在其可编辑分支提交该字段。文件上传/下载的 Base64 编码与保存依赖端能力，H5 用 FileReader/Blob，App 用 `getFileSystemManager`，真机文件读写仍需实测。
+- **最终怎么改** 按上述接入，33 项回归通过，脚本语法检查通过，HBuilderX CLI `launch web --compile` 编译成功；双端联调与真机文件流待验证。
+
+## 47 完善 H5 任务画布工具栏
+
+- **实现与验证** 用 Codex 参考知序的交互方式，在研序原有浅绿画布上加入布局撤销重做、平移、缩放、任务定位和保存反馈。用 HBuilderX 与浏览器在三路并行示例验证，33 项回归通过。
+
+## 48 尝试 H5 画布毛玻璃样式
+
+- **实现与验证** 用 Codex 按给定透明度和模糊参数修改任务卡，加上彩色圆形衬底和较深的文字、连线。用 Chrome 查看三路并行示例并核对计算样式，33 项回归通过。
+
+## 49 按浅色工作台参考调整 H5
+
+- **实现与验证** 用 Codex 对照用户提供的 HTML，调整管理端侧栏、项目概览、画布控制区和任务面板。通过现有接口在浏览器验证三路并行示例的任务索引、详情及定位；33 项回归通过。
+
+## 50 对齐任务级工作流和云对象接口
+
+- **定位与处理** 用 Git 对比 `b83efb0` 的接口表和云对象。补齐任务开工与审核方式、账户及项目默认选项、附件移除和清理进度查询。修复回收站操作内层刷新被跳过及无链接提交重试换请求标识。
+- **验证** 运行 `b83efb0` 全部 56 项回归，并编译本地修改过的前端模板。
+
+## 47 对齐「研序浅色工作台」demo 视觉方案
+
+- **任务与工具** 以用户提供的 `研序浅色工作台(2).html` 为最终视觉基准，把桌面工作台的设计方案移植到真实 Vue 前端。用 Codex、Node.js、HBuilderX CLI 完成。
+- **方案与处理** 提取 demo 的「薄荷水波」设计令牌（墨绿文字 `#172622`、主色 `#176d60`、浅底 `#e9f5ef`、画布 `#f3f6f4`、发丝线 `#d0dbd5`，以及 pass/review/wait/active/changes 五态状态色），全量写入 `styles/yanxu.scss`；管理端侧栏（词标/导航/切换项目/底部头像）、工作台头部、按钮（primary/secondary）、状态标签（圆点+五态配色）与画布节点（204×102、顶部标签+日期、两行标题、执行人头像、端口/连线箭头）均对齐 demo。手机端、任务详情、登录页经共享令牌同步配色。
+- **哪里错了 / 哪里不可靠** demo 是纯 HTML 交互原型，节点尺寸 204×102 与旧版 148×86 不同，连带调整列距/行距；状态色体系从旧 5 色细化为「绿/蓝/琥珀/青/粉」五态，需逐处核对 `approved/ready/in_progress/waiting/scheduled/pending_review/recheck/changes_requested` 的映射。主题切换、背景动效、小地图等装饰能力未在本轮完整复刻。
+- **最终怎么改** 按 demo 令牌与组件样式移植。33 项回归通过，HBuilderX CLI `launch web --compile` 编译通过；具体观感与细节差异待用户运行后逐项确认。

@@ -48,11 +48,18 @@
               {{ showProjectNetwork ? '任务列表' : '工作网络图' }}
             </button>
           </view>
-          <task-network v-if="showProjectNetwork" :tasks="projectDetail.tasks" :names="projectDetail.names" @select-task="openTask" />
+          <view class="member-summary">
+            <avatar-stack :members="projectDetail.memberList" :max="6" :size="30" />
+            <text class="meta">{{ projectDetail.memberList.length }} 位成员</text>
+          </view>
+          <task-network v-if="showProjectNetwork" :tasks="projectDetail.tasks" :names="projectDetail.names" :avatars="projectDetail.avatars" @select-task="openTask" />
           <view v-for="task in showProjectNetwork ? [] : projectDetail.tasks" :key="task.taskId">
-            <button class="entry" @click="openTask(task.taskId)">
-              <text class="entry-title">{{ task.title }}</text>
-              <text class="meta">{{ projectDetail.names[task.assigneeUid] || '成员' }} · {{ statusLabels[task.status] }}</text>
+            <button class="entry person-entry" @click="openTask(task.taskId)">
+              <member-avatar :src="projectDetail.avatars[task.assigneeUid]" :name="projectDetail.names[task.assigneeUid]" :size="30" :role="projectDetail.roles[task.assigneeUid]" />
+              <view class="task-copy">
+                <text class="entry-title">{{ task.title }}</text>
+                <text class="meta">{{ projectDetail.names[task.assigneeUid] || '成员' }} · {{ statusLabels[task.status] }}</text>
+              </view>
             </button>
           </view>
           <text v-if="!projectDetail.tasks.length" class="meta">项目还没有任务</text>
@@ -76,19 +83,21 @@
 </template>
 
 <script>
-import { callProject, listAll, statusLabels, roleLabels, formatTime, taskUrl } from '@/services/project.js'
+import { callProject, listAll, statusLabels, roleLabels, formatTime, taskUrl, memberDirectory, notificationLabels } from '@/services/project.js'
 
 import TaskNetwork from '@/components/task-network/task-network.vue'
+import MemberAvatar from '@/components/member-avatar/member-avatar.vue'
+import AvatarStack from '@/components/member-avatar/avatar-stack.vue'
 
 export default {
-  components: { TaskNetwork },
+  components: { TaskNetwork, MemberAvatar, AvatarStack },
   data() {
     return {
       showProjectNetwork: false, selected: '我的任务', tabs: ['我的任务', '我的项目', '消息'],
       views: [{ id: 'todo', label: '待办' }, { id: 'today', label: '今日到期' }, { id: 'overdue', label: '逾期' }, { id: 'pending_review', label: '待审核' }],
       query: { view: 'todo', date: '', projectId: '' }, tasks: [], projectList: [], messages: [], projectDetail: null,
       statusLabels, roleLabels, error: '', loading: false, code: '',
-      messageLabels: { task_assigned: '有新任务分配给你', task_reassigned: '任务负责人已变更', deadline_changed: '任务截止时间已变更', dependencies_changed: '任务依赖已变更', task_unlocked: '前置任务已通过，可以开始', submission_approved: '成果审核通过', submission_returned: '成果退回修改' }
+      messageLabels: notificationLabels,
     }
   },
   computed: {
@@ -143,7 +152,12 @@ export default {
         listAll('listMembers', { projectId }),
         callProject('getProjectProgress', { projectId })
       ])
-      this.projectDetail = { projectId, tasks, progress, names: Object.fromEntries(members.map(member => [member.uid, member.nickname])) }
+      const { names, avatars, byUid } = memberDirectory(members)
+      const roles = Object.fromEntries(members.map(member => [member.uid, member.role]))
+      this.projectDetail = {
+        projectId, tasks, progress, names, avatars, roles,
+        memberList: members.map(member => ({ uid: member.uid, nickname: member.nickname, avatar: member.avatar, role: member.role }))
+      }
     },
     leave(project) {
       uni.showModal({ title: '退出项目', content: project.name, success: ({ confirm }) => {
@@ -167,4 +181,9 @@ export default {
 
 <style scoped lang="scss">
 @import '../workspace.scss';
+
+.member-summary { display: flex; align-items: center; gap: 10px; margin: 6px 0 12px; }
+.member-summary .meta { margin-top: 0; }
+.person-entry { display: flex; align-items: center; gap: 12px; }
+.person-entry .task-copy { flex: 1; min-width: 0; }
 </style>

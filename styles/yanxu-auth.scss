@@ -2,29 +2,30 @@
 
 .uni-content {
   width: calc(100% - 28px);
-  max-width: 450px;
+  max-width: 460px;
   max-height: none;
   height: auto;
   top: auto;
-  margin: clamp(22px, 9vh, 100px) auto 32px;
-  padding: clamp(20px, 6vw, 36px);
+  margin: clamp(26px, 9vh, 100px) auto 32px;
+  padding: clamp(22px, 6vw, 38px);
   box-sizing: border-box;
   border: 1px solid $edge;
-  border-radius: 25px;
+  border-radius: $radius-xl;
   background: $paper;
-  background-image: linear-gradient(150deg, $mint, $paper 50%);
-  box-shadow: $shadow;
+  background-image: linear-gradient(150deg, #f4faf6, $paper 52%);
+  box-shadow: $shadow-md, $edge-highlight;
   color: $ink;
+  font-family: $font-sans;
 }
 
-.uni-content .title { margin: 0 0 15px; padding: 0; font-size: 28px; line-height: 1.25; color: $ink; }
+.uni-content .title { margin: 0 0 16px; padding: 0; font-size: 28px; line-height: 1.25; color: $ink; letter-spacing: -.01em; }
 .uni-content .input-box, .uni-content ::v-deep .uni-easyinput__content {
-  min-height: 46px;
-  border-radius: 12px;
+  min-height: 48px;
+  border-radius: $radius-md;
   background-color: $surface !important;
 }
-.uni-content .uni-btn { height: 46px; line-height: 46px; border-radius: 24px; background: $accent; }
+.uni-content .uni-btn { height: 48px; line-height: 48px; border-radius: $radius-md; background: $accent; box-shadow: 0 8px 18px -8px rgba(47, 158, 104, .55); }
 .uni-content .uni-btn::after, .uni-content .back-to-login::after { border: 0; }
-.uni-content .uni-btn[disabled] { opacity: .6; }
+.uni-content .uni-btn[disabled] { opacity: .55; }
 .uni-content .link { color: $accent-dark; font-size: 14px; font-weight: 650; }
-.uni-content .back-to-login { color: $accent-dark; background: $mint; border-radius: 24px; }
+.uni-content .back-to-login { color: $accent-dark; background: $accent-wash; border-radius: $radius-md; }

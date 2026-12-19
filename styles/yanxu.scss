@@ -1,16 +1,70 @@
-$ink: #23372d;
-$muted: #51675b;
-$accent: #356746;
-$accent-dark: #295439;
-$mint: #e0eddf;
-$canvas: #edf3ea;
-$surface: #f7faf4;
-$paper: #fdfefb;
-$edge: #d5e3d5;
-$complete: #34704c;
-$pending: #785421;
-$pending-bg: #fbefdb;
-$risk: #953f31;
-$risk-bg: #fbece5;
-$shadow: 0 8px 24px rgba(39, 78, 51, .07);
-$wash: radial-gradient(ellipse at 90% 0%, #d4e8d1, transparent 54%), linear-gradient(155deg, #f1f6ed, $canvas);
+// 研序 · 设计令牌（对齐「研序浅色工作台」demo · 薄荷水波主题）
+// 颜色、状态色、阴影、圆角均取自 demo 的 CSS 变量。
+
+// ── 墨绿文字 ─────────────────────────────
+$ink: #172622;
+$ink-2: #40544e;
+$muted: #40544e;
+$faint: #6b7d73;
+
+// ── 主色（薄荷深绿）─────────────────────────
+$accent: #176d60;
+$accent-dark: #104e44;         // accent-strong
+$accent-bright: #3a8f7d;
+$accent-wash: #e9f5ef;         // soft
+$soft-hover: #d9eddf;
+
+// ── 纸面层次 ─────────────────────────────
+$page: #fbfcf9;
+$sidebar: #f8fbf8;
+$canvas: #f3f6f4;              // 画布底
+$surface: #f6faf6;             // raised
+$paper: #ffffff;
+
+$edge: #d0dbd5;                // line
+$edge-strong: #acc0b6;         // border-strong
+$border-soft: #e2ebe6;
+$accent-line: #a9caba;
+$accent-border: #c9e1d4;
+
+// ── 状态色（对齐 demo 的 tag 状态体系）────────
+$state-neutral-bg: #eef3ef;  $state-neutral-ink: #55655e;
+$state-pass-bg: #e3f3e9;     $state-pass-ink: #29664e;      // approved 绿
+$state-review-bg: #edf2ff;   $state-review-ink: #465a9a;    // pending_review/recheck 蓝
+$state-wait-bg: #f8efdf;     $state-wait-ink: #835a24;      // waiting/scheduled 琥珀
+$state-active-bg: #e7f5f7;   $state-active-ink: #2f6375;    // in_progress/ready 青
+$state-changes-bg: #faedf1;  $state-changes-ink: #97455d;   // changes_requested 粉
+
+// 兼容旧变量别名
+$complete: #29664e;            // 已通过（pass）
+$progress: #2f6375;            // 进行中（active）
+$pending: #835a24;             // 待审/等待（wait）
+$pending-bg: #f8efdf;
+$risk: #97455d;                // 逾期/退回/待修改（changes）
+$risk-bg: #faedf1;
+$danger: #953d51;
+$danger-bg: #fff1f4;
+$danger-line: #ecccd5;
+
+// ── 分层阴影（柔和、低对比）──────────────────
+$shadow-xs: 0 1px 2px rgba(23, 38, 34, .05), 0 6px 16px -10px rgba(23, 38, 34, .14);
+$shadow-sm: 0 1px 2px rgba(23, 38, 34, .05), 0 10px 24px -16px rgba(23, 38, 34, .2);
+$shadow-md: 0 2px 9px rgba(36, 56, 44, .04), 0 16px 32px -18px rgba(23, 38, 34, .18);
+$shadow-lg: 0 16px 75px rgba(37, 56, 47, .22);
+$edge-highlight: inset 0 1px 0 rgba(255, 255, 255, .9);
+
+// ── 圆角（对齐 demo 的 6/9/12 小圆角体系）─────
+$radius-sm: 6px;
+$radius-md: 9px;
+$radius-lg: 12px;
+$radius-xl: 14px;
+
+// ── 品牌渐变与背景 ─────────────────────────
+$brand: linear-gradient(45deg, $accent-dark, $accent-line);
+$wash: radial-gradient(ellipse at 90% -8%, #d9efe2, transparent 55%),
+       radial-gradient(ellipse at -12% 12%, #eef5ee, transparent 48%),
+       linear-gradient(160deg, $page, #f6faf6);
+
+// ── 字体 ─────────────────────────────────
+$font-sans: "Geist", "Inter", "Noto Sans SC", "Microsoft YaHei UI", "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+$font-mono: "Geist", "Inter", "IBM Plex Mono", Consolas, "Liberation Mono", monospace;

@@ -13,7 +13,10 @@
             :aria-pressed="editable ? node.task.taskId === selectedId : undefined"
             @click="$emit('select-task', node.task.taskId)">
             <text class="node-title">{{ node.task.title }}</text>
-            <text class="node-meta">{{ names[node.task.assigneeUid] || '项目成员' }} · {{ formatTime(node.task.dueAt) }}</text>
+            <view class="node-owner">
+              <member-avatar :src="avatars[node.task.assigneeUid]" :name="names[node.task.assigneeUid]" :size="18" />
+              <text class="node-meta">{{ names[node.task.assigneeUid] || '项目成员' }} · {{ formatTime(node.task.dueAt) }}</text>
+            </view>
             <text class="node-status">{{ statusLabels[node.task.status] || '状态待更新' }}{{ node.task.overdue ? ' · 逾期' : '' }}</text>
           </button>
         </view>
@@ -27,6 +30,7 @@
 <script>
 import { formatTime, statusLabels } from '@/services/project.js'
 import { taskLayers } from '@/services/task-network.mjs'
+import MemberAvatar from '@/components/member-avatar/member-avatar.vue'
 
 const nodeWidth = 200
 const nodeHeight = 96
@@ -39,9 +43,11 @@ function segment(left, top, width, height) {
 }
 
 export default {
+  components: { MemberAvatar },
   props: {
     tasks: { type: Array, required: true },
     names: { type: Object, required: true },
+    avatars: { type: Object, default: () => ({}) },
     selectedId: { type: String, default: '' },
     editable: { type: Boolean, default: false }
   },
@@ -95,8 +101,9 @@ export default {
   margin: 12px 0;
   overflow: hidden;
   border: 1px solid $edge;
-  border-radius: 16px;
+  border-radius: $radius-lg;
   background: $surface;
+  box-shadow: $shadow-xs, $edge-highlight;
 }
 .network-scroll { width: 100%; }
 .network-board {
@@ -104,22 +111,22 @@ export default {
   min-width: 232px;
   margin: 0 auto;
   background-image: linear-gradient($edge 1px, transparent 1px), linear-gradient(90deg, $edge 1px, transparent 1px);
-  background-size: 24px 24px;
+  background-size: 26px 26px;
 }
-.network-edge { position: absolute; background: #679475; pointer-events: none; }
-.network-edge.pending { background: #a5baab; }
+.network-edge { position: absolute; background: #8ec7a6; pointer-events: none; }
+.network-edge.pending { background: #c8d9cd; }
 .network-edge.arrow::after {
   position: absolute;
   bottom: 1px;
   left: -3px;
   width: 6px;
   height: 6px;
-  border: solid #679475;
+  border: solid #8ec7a6;
   border-width: 0 2px 2px 0;
   transform: rotate(45deg);
   content: '';
 }
-.network-edge.pending.arrow::after { border-color: #829f8a; }
+.network-edge.pending.arrow::after { border-color: #b6cdbb; }
 .network-node {
   position: absolute;
   display: flex;
@@ -131,22 +138,24 @@ export default {
   width: 200px;
   height: 96px;
   margin: 0;
-  padding: 10px 12px;
+  padding: 11px 13px;
   border: 1px solid $edge;
-  border-radius: 15px;
+  border-radius: $radius-md;
   color: $ink;
   background: $paper;
-  box-shadow: $shadow;
+  box-shadow: $shadow-sm, $edge-highlight;
   line-height: 1.4;
   text-align: left;
 }
 .network-node::after { border: 0; }
-.network-node.approved { background: $mint; }
-.network-node.late { background: $risk-bg; }
-.network-node.active, .network-node:focus-visible { outline: 2px solid $accent; outline-offset: 1px; }
+.network-node.approved { background: #edf7f1; }
+.network-node.late { background: $risk-bg; border-color: #f2d2cb; }
+.network-node.active, .network-node:focus-visible { outline: 2px solid $accent-bright; outline-offset: 1px; }
 .node-title, .node-meta { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .node-title { font-size: 15px; font-weight: 700; }
 .node-meta, .network-note { color: $muted; font-size: 12px; }
-.node-status { padding: 1px 8px; border-radius: 20px; color: $accent-dark; background: $mint; font-size: 12px; }
-.late .node-status { color: $risk; background: #f4d8ce; }
+.node-owner { display: flex; align-items: center; gap: 5px; width: 100%; min-width: 0; }
+.node-owner .node-meta { flex: 1; width: auto; min-width: 0; }
+.node-status { padding: 1px 8px; border-radius: 999px; color: $accent-dark; background: $accent-wash; font-size: 12px; }
+.late .node-status { color: $risk; background: #f4d8d2; }
 </style>
