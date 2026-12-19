@@ -9,7 +9,7 @@
     </view>
     <view ref="viewport" class="viewport">
       <view class="scaled" :style="{ width: Math.ceil(diagram.width * zoom) + 'px', height: Math.ceil(diagram.height * zoom) + 'px' }">
-        <view class="board" :style="{ width: diagram.width + 'px', height: diagram.height + 'px', transform: 'scale(' + zoom + ')' }">
+        <view ref="board" class="board" :style="{ width: diagram.width + 'px', height: diagram.height + 'px', transform: 'scale(' + zoom + ')' }">
           <button v-for="edge in diagram.edges" :key="edge.id" class="edge" :class="{pending: edge.pending, chosen: chosenEdge === edge.id}"
             :style="edge.style" :aria-label="edge.label" @click="choose(edge)">
             <view class="stroke" />
@@ -18,12 +18,12 @@
           <view v-for="node in diagram.nodes" :key="node.task.taskId" class="node" :class="{active: selectedId === node.task.taskId || portSource === node.task.taskId}"
             :style="{ left: node.x + 'px', top: node.y + 'px' }" :data-node="node.task.taskId">
             <button v-if="editable && canReceive(node.task)" class="port inbound" :data-target="node.task.taskId" aria-label="接收前置任务" @click.stop="finishPort(node.task.taskId)" />
-            <button class="node-body" @click="select(node.task.taskId)" @dblclick="$emit('open', node.task.taskId)" @pointerdown="beginNode($event, node)">
+            <button class="node-body" @click="select(node.task.taskId)" @dblclick="$emit('open', node.task.taskId)">
               <text class="node-title">{{ node.task.title }}</text>
               <text class="node-meta">{{ names[node.task.assigneeUid] || '待分配' }}</text>
               <text class="state" :data-state="node.task.status">{{ statusLabels[node.task.status] || node.task.status }}</text>
             </button>
-            <button v-if="editable" class="port outbound" :aria-label="'从 ' + node.task.title + ' 添加依赖'" @pointerdown.stop="beginPort($event, node)" @click.stop="selectPort(node.task.taskId)" />
+            <button v-if="editable" class="port outbound" :aria-label="'从 ' + node.task.title + ' 添加依赖'" @click.stop="selectPort(node.task.taskId)" />
           </view>
           <text v-if="!tasks.length" class="empty">新建任务后，节点会出现在画布上。</text>
         </view>
@@ -99,7 +99,20 @@ export default {
     selectedEdge() { return this.diagram.edges.find(edge => edge.id === this.chosenEdge) },
     previewStyle() { return this.pointer && line(...this.pointer) }
   },
-  beforeUnmount() { this.stopDrag?.() },
+  mounted() {
+    // #ifdef H5
+    // Read the native event so uni-app's event wrapper doesn't hide the pointer fields.
+    const board = this.$refs.board?.$el || this.$refs.board
+    board?.addEventListener('pointerdown', this.beginDrag)
+    // #endif
+  },
+  beforeUnmount() {
+    // #ifdef H5
+    const board = this.$refs.board?.$el || this.$refs.board
+    board?.removeEventListener('pointerdown', this.beginDrag)
+    this.stopDrag?.()
+    // #endif
+  },
   methods: {
     canReceive(task) {
       return ['draft', 'ready', 'waiting', 'scheduled', 'pending_review', 'recheck', 'approved'].includes(task.status)
@@ -123,59 +136,68 @@ export default {
     organize() { this.positions = {}; this.zoom = 1; this.chosenEdge = ''; this.portSource = '' },
     selectPort(id) { if (!this.suppressClick) { this.portSource = id; this.chosenEdge = '' } },
     finishPort(to) {
+      if (this.suppressClick) return
       if (this.portSource) this.$emit('connect', this.portSource, to)
       this.portSource = ''
     },
-    drag(event, move, finish) {
-      // #ifdef H5
-      if (event.button !== 0) return
-      this.stopDrag?.()
-      const { clientX, clientY } = event
+    // #ifdef H5
+    beginDrag(event) {
+      if (event.button !== 0 || !event.isPrimary || this.stopDrag) return
+      const handle = event.target.closest('.node-body, .outbound')
+      if (!handle) return
+      const board = event.currentTarget
+      const id = handle.closest('[data-node]').dataset.node
+      const node = this.diagram.nodes.find(item => item.task.taskId === id)
+      if (!node) return
+      const fromPort = handle.classList.contains('outbound')
+      const { clientX, clientY, pointerId } = event
+      const zoom = this.zoom
       let moved = false
       const pointerMove = next => {
-        const x = (next.clientX - clientX) / this.zoom
-        const y = (next.clientY - clientY) / this.zoom
-        if (!moved && Math.hypot(x, y) < 4) return
+        if (next.pointerId !== pointerId) return
+        const dx = next.clientX - clientX
+        const dy = next.clientY - clientY
+        if (!moved && Math.hypot(dx, dy) < 4) return
         moved = true
-        move(x, y)
+        if (fromPort) {
+          this.selectPort(id)
+          const x = node.x + nodeWidth
+          const y = node.y + nodeHeight / 2
+          this.pointer = [x, y, x + dx / zoom, y + dy / zoom]
+        } else {
+          this.positions[id] = { x: Math.max(18, node.x + dx / zoom), y: Math.max(18, node.y + dy / zoom) }
+        }
       }
       const stop = () => {
         window.removeEventListener('pointermove', pointerMove)
         window.removeEventListener('pointerup', pointerUp)
-        window.removeEventListener('pointercancel', pointerUp)
+        window.removeEventListener('pointercancel', pointerCancel)
+        window.removeEventListener('blur', stop)
+        if (fromPort && moved) this.portSource = ''
+        this.pointer = null
         this.stopDrag = null
       }
+      const pointerCancel = next => { if (next.pointerId === pointerId) stop() }
       const pointerUp = next => {
+        if (next.pointerId !== pointerId) return
         stop()
         if (!moved) return
         this.suppressClick = true
         setTimeout(() => { this.suppressClick = false }, 0)
-        finish?.(next)
+        if (!fromPort) return
+        const element = document.elementFromPoint(next.clientX, next.clientY)
+        const target = element?.closest('[data-node]')
+        if (!board.contains(target)) return
+        const to = target.dataset.node
+        if (to !== id && this.tasks.some(task => task.taskId === to && this.canReceive(task))) this.$emit('connect', id, to)
       }
       this.stopDrag = stop
       window.addEventListener('pointermove', pointerMove)
       window.addEventListener('pointerup', pointerUp)
-      window.addEventListener('pointercancel', pointerUp)
-      // #endif
+      window.addEventListener('pointercancel', pointerCancel)
+      window.addEventListener('blur', stop)
     },
-    beginNode(event, node) {
-      this.drag(event, (dx, dy) => {
-        this.positions[node.task.taskId] = { x: Math.max(18, node.x + dx), y: Math.max(18, node.y + dy) }
-      })
-    },
-    beginPort(event, node) {
-      this.selectPort(node.task.taskId)
-      const x = node.x + nodeWidth
-      const y = node.y + nodeHeight / 2
-      this.drag(event, (dx, dy) => { this.pointer = [x, y, x + dx, y + dy] }, next => {
-        this.pointer = null
-        // #ifdef H5
-        const element = document.elementFromPoint(next.clientX, next.clientY)
-        const target = element?.closest('[data-target]')?.dataset.target || element?.closest('[data-node]')?.dataset.node
-        if (target && this.tasks.some(task => task.taskId === target && this.canReceive(task))) this.finishPort(target)
-        // #endif
-      })
-    }
+    // #endif
   }
 }
 </script>
