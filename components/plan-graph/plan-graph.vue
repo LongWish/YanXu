@@ -15,6 +15,8 @@
             <view class="stroke" />
           </button>
           <view v-if="previewStyle" class="edge ghost" :style="previewStyle"><view class="stroke" /></view>
+          <view v-if="alignment.x !== null" class="alignment-guide vertical" :style="{ left: (alignment.x + nodeWidth / 2) + 'px' }" aria-hidden="true" />
+          <view v-if="alignment.y !== null" class="alignment-guide horizontal" :style="{ top: (alignment.y + nodeHeight / 2) + 'px' }" aria-hidden="true" />
           <view v-for="node in diagram.nodes" :key="node.task.taskId" class="node" :class="{active: selectedId === node.task.taskId || portSource === node.task.taskId}"
             :style="{ left: node.x + 'px', top: node.y + 'px' }" :data-node="node.task.taskId">
             <button v-if="editable && canReceive(node.task)" class="port inbound" :data-target="node.task.taskId" aria-label="接收前置任务" @click.stop="finishPort(node.task.taskId)" />
@@ -49,6 +51,18 @@ const nodeHeight = 86
 const columnGap = 78
 const rowGap = 35
 const inset = 28
+const snapDistance = 10
+
+function closestAlignment(nodes, axis, position, tolerance) {
+  let match = null
+  for (const node of nodes) {
+    const distance = Math.abs(node[axis] - position)
+    if (distance > tolerance) continue
+    match = node[axis]
+    tolerance = distance
+  }
+  return match
+}
 
 function line(x, y, endX, endY) {
   return {
@@ -67,7 +81,10 @@ export default {
   },
   emits: ['select', 'open', 'connect', 'disconnect'],
   data() {
-    return { statusLabels, positions: {}, zoom: 1, chosenEdge: '', portSource: '', pointer: null, stopDrag: null, suppressClick: false }
+    return {
+      statusLabels, nodeWidth, nodeHeight, positions: {}, alignment: { x: null, y: null },
+      zoom: 1, chosenEdge: '', portSource: '', pointer: null, stopDrag: null, suppressClick: false
+    }
   },
   computed: {
     diagram() {
@@ -147,9 +164,11 @@ export default {
       if (!handle) return
       const board = event.currentTarget
       const id = handle.closest('[data-node]').dataset.node
-      const node = this.diagram.nodes.find(item => item.task.taskId === id)
+      const { nodes } = this.diagram
+      const node = nodes.find(item => item.task.taskId === id)
       if (!node) return
       const fromPort = handle.classList.contains('outbound')
+      const neighbors = fromPort ? [] : nodes.filter(item => item !== node)
       const { clientX, clientY, pointerId } = event
       const zoom = this.zoom
       let moved = false
@@ -165,7 +184,12 @@ export default {
           const y = node.y + nodeHeight / 2
           this.pointer = [x, y, x + dx / zoom, y + dy / zoom]
         } else {
-          this.positions[id] = { x: Math.max(18, node.x + dx / zoom), y: Math.max(18, node.y + dy / zoom) }
+          const x = Math.max(18, node.x + dx / zoom)
+          const y = Math.max(18, node.y + dy / zoom)
+          const alignX = closestAlignment(neighbors, 'x', x, snapDistance / zoom)
+          const alignY = closestAlignment(neighbors, 'y', y, snapDistance / zoom)
+          this.alignment = { x: alignX, y: alignY }
+          this.positions[id] = { x: alignX ?? x, y: alignY ?? y }
         }
       }
       const stop = () => {
@@ -175,6 +199,7 @@ export default {
         window.removeEventListener('blur', stop)
         if (fromPort && moved) this.portSource = ''
         this.pointer = null
+        this.alignment = { x: null, y: null }
         this.stopDrag = null
       }
       const pointerCancel = next => { if (next.pointerId === pointerId) stop() }
@@ -217,6 +242,9 @@ export default {
 .viewport{flex:1;overflow:auto;min-height:435px;max-height:65vh;background:#f2f6f0 radial-gradient(#b9c9be 1px,transparent 1px) 0 0/17px 17px}
 .scaled{position:relative;min-width:100%}
 .board{position:absolute;transform-origin:top left}
+.alignment-guide{position:absolute;z-index:1;pointer-events:none}
+.alignment-guide.vertical{top:0;bottom:0;border-left:1px dashed #348164}
+.alignment-guide.horizontal{left:0;right:0;border-top:1px dashed #348164}
 .node{position:absolute;width:148px;height:86px;background:white;border:1px solid #c8dacd;border-radius:12px;box-shadow:0 4px 12px #21483b12}
 .node.active{border-color:#1f795c;box-shadow:0 0 0 2px #b7deca}
 .node-body{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:3px;width:100%;height:100%;margin:0;padding:8px 10px;background:transparent;line-height:1.35;text-align:left;cursor:grab;touch-action:none;user-select:none}
