@@ -41,7 +41,7 @@
                 <text class="hint">{{ names[item.assigneeUid] || '待分配' }} · {{ statusLabels[item.status] || item.status }}</text>
               </button>
             </view>
-            <plan-graph :key="project.projectId" :tasks="tasks" :names="names" :selected-id="selectedId" :editable="!busy"
+            <plan-graph :key="layoutKey || project.projectId" :layout-key="layoutKey" :tasks="tasks" :names="names" :selected-id="selectedId" :editable="!busy"
               @select="selectedId = $event" @open="openTask" @connect="connect" @disconnect="disconnect" />
             <view class="inspector">
               <template v-if="selected">
@@ -212,10 +212,13 @@ export default {
       tabs: [{ id: 'plan', title: '项目计划', icon: '◇' }, { id: 'delivery', title: '成果与审核', icon: '⇧' }, { id: 'members', title: '项目成员', icon: '≡' }],
       policies: [{ id: 'preserve', title: '一级 · 保留原通过结果' }, { id: 'automatic', title: '二级 · 受影响成果进入复核' }, { id: 'owner_confirmation', title: '三级 · 组长确认后进入复核' }],
       projects: [], project: null, tasks: [], reviews: [], members: [], formerMembers: [], progress: null, invite: null,
-      tab: 'plan', selectedId: '', dialog: null, busy: false, failure: '', statusLabels, roleLabels, reviewStates
+      tab: 'plan', selectedId: '', viewerUid: '', dialog: null, busy: false, failure: '', statusLabels, roleLabels, reviewStates
     }
   },
   computed: {
+    layoutKey() {
+      return this.viewerUid && this.project ? JSON.stringify([this.viewerUid, this.project.projectId]) : ''
+    },
     owner() { return this.project?.role === 'owner' },
     names() { return valuesBy([...this.formerMembers, ...this.members], 'uid', 'nickname') },
     taskNames() { return valuesBy(this.tasks, 'taskId', 'title') },
@@ -227,7 +230,10 @@ export default {
     handoffChoices() { return this.members.filter(member => member.uid !== this.selected?.assigneeUid) },
     policyIndex() { return Math.max(0, this.policies.findIndex(item => item.id === this.dialog?.policy)) }
   },
-  onShow() { this.load() },
+  onShow() {
+    this.viewerUid = uniCloud.getCurrentUserInfo().uid || ''
+    this.load()
+  },
   onPullDownRefresh() { this.load().finally(() => uni.stopPullDownRefresh()) },
   methods: {
     formatTime,

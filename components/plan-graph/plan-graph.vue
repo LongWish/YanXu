@@ -43,7 +43,7 @@
 </template>
 
 <script>
-import { taskLayers } from '@/services/task-network.mjs'
+import { orderTaskLayers, taskLayers } from '@/services/task-network.mjs'
 import { statusLabels } from '@/services/project.js'
 
 const nodeWidth = 148
@@ -54,6 +54,7 @@ const inset = 28
 const snapDistance = 10
 const nodeSpacing = 18
 const minimumPosition = 18
+const layoutStoragePrefix = 'yanxu:task-layout:v1:'
 
 function closestAlignment(nodes, axis, position, tolerance) {
   let match = null
@@ -125,6 +126,7 @@ export default {
   props: {
     tasks: { type: Array, required: true },
     names: { type: Object, required: true },
+    layoutKey: { type: String, default: '' },
     selectedId: { type: String, default: '' },
     editable: { type: Boolean, default: false }
   },
@@ -137,16 +139,26 @@ export default {
     }
   },
   computed: {
-    diagram() {
+    columns() {
       const { layers, unresolved } = taskLayers(this.tasks)
-      const columns = unresolved.length ? [...layers, unresolved] : layers
+      const ordered = orderTaskLayers(this.tasks, layers)
+      return unresolved.length ? [...ordered, unresolved] : ordered
+    },
+    diagram() {
+      const columns = this.columns
       const byId = new Map(this.tasks.map(task => [task.taskId, task]))
       const maxRows = Math.max(1, ...columns.map(column => column.length))
       const stride = nodeHeight + rowGap
-      const nodes = columns.flatMap((column, index) => column.map((id, row) => ({
-        task: byId.get(id),
-        ... (this.positions[id] || { x: inset + index * (nodeWidth + columnGap), y: inset + ((maxRows - column.length) / 2 + row) * stride })
-      })))
+      const occupied = this.tasks.map(task => this.positions[task.taskId]).filter(Boolean)
+      const nodes = columns.flatMap((column, index) => column.map((id, row) => {
+        let position = this.positions[id]
+        if (!position) {
+          position = { x: inset + index * (nodeWidth + columnGap), y: inset + ((maxRows - column.length) / 2 + row) * stride }
+          if (occupied.some(other => overlaps(position, other))) position = positionBeside(position, occupied)
+          occupied.push(position)
+        }
+        return { task: byId.get(id), ...position }
+      }))
       const lookup = new Map(nodes.map(node => [node.task.taskId, node]))
       const edges = nodes.flatMap(to => (to.task.prerequisiteIds || []).flatMap(fromId => {
         const from = lookup.get(fromId)
@@ -168,6 +180,7 @@ export default {
   },
   mounted() {
     // #ifdef H5
+    this.restoreLayout()
     // Read the native event so uni-app's event wrapper doesn't hide the pointer fields.
     const board = this.$refs.board?.$el || this.$refs.board
     board?.addEventListener('pointerdown', this.beginDrag)
@@ -205,6 +218,7 @@ export default {
       // #ifdef H5
       this.stopDrag?.()
       this.finishLayout()
+      this.storeLayout(null)
       // #endif
       this.positions = {}
       this.zoom = 1
@@ -218,6 +232,31 @@ export default {
       this.portSource = ''
     },
     // #ifdef H5
+    restoreLayout() {
+      if (!this.layoutKey) return
+      try {
+        const positions = JSON.parse(localStorage.getItem(layoutStoragePrefix + this.layoutKey))
+        if (!positions || typeof positions !== 'object') return
+        this.positions = Object.fromEntries(this.tasks.flatMap(({ taskId }) => {
+          const point = positions[taskId]
+          return Number.isFinite(point?.x) && Number.isFinite(point?.y) && point.x >= minimumPosition && point.y >= minimumPosition
+            ? [[taskId, { x: point.x, y: point.y }]]
+            : []
+        }))
+      } catch (_) {
+        // A blocked or invalid storage entry falls back to automatic placement.
+      }
+    },
+    storeLayout(positions) {
+      if (!this.layoutKey) return
+      try {
+        const key = layoutStoragePrefix + this.layoutKey
+        if (positions) localStorage.setItem(key, JSON.stringify(positions))
+        else localStorage.removeItem(key)
+      } catch (_) {
+        uni.showToast({ title: '浏览器无法保存布局', icon: 'none' })
+      }
+    },
     finishLayout() {
       cancelAnimationFrame(this.layoutFrame)
       this.layoutFrame = 0
@@ -313,7 +352,10 @@ export default {
         if (!moved) return
         this.suppressClick = true
         setTimeout(() => { this.suppressClick = false }, 0)
-        if (!fromPort) return
+        if (!fromPort) {
+          this.storeLayout(this.layoutTarget || this.positions)
+          return
+        }
         const element = document.elementFromPoint(next.clientX, next.clientY)
         const target = element?.closest('[data-node]')
         if (!board.contains(target)) return

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { formatDependencyError, taskLayers, withPrerequisites } from '../services/task-network.mjs'
+import { formatDependencyError, orderTaskLayers, taskLayers, withPrerequisites } from '../services/task-network.mjs'
 
 const task = (taskId, ...prerequisiteIds) => ({ taskId, prerequisiteIds })
 
@@ -22,6 +22,19 @@ test('handles empty lists, repeated prerequisites and unavailable task reference
   assert.deepEqual(taskLayers([task('a'), task('b', 'a', 'a', 'unknown')]), {
     layers: [['a'], ['b']], unresolved: []
   })
+})
+
+test('keeps parallel chains in the order of their upstream tasks', () => {
+  const tasks = [
+    task('goal'), task('experiment', 'goal'), task('literature', 'goal'), task('data', 'goal'),
+    task('chart', 'data'), task('review', 'experiment'), task('analysis', 'literature'),
+    task('report', 'chart', 'review', 'analysis')
+  ]
+  const { layers } = taskLayers(tasks)
+  assert.deepEqual(orderTaskLayers(tasks, layers), [
+    ['goal'], ['experiment', 'literature', 'data'], ['review', 'analysis', 'chart'], ['report']
+  ])
+  assert.deepEqual(layers[2], ['chart', 'review', 'analysis'])
 })
 
 test('draws the draft without changing the saved graph', () => {
