@@ -5,14 +5,20 @@
         <h2>{{ selected.title }}</h2>
         <span class="tag" :class="selected.status">{{ statusLabels[selected.status] || selected.status }}</span>
       </header>
+      <section class="inspector-time">
+        <h3>任务时间</h3>
+        <dl class="facts">
+          <dt>计划开始</dt><dd>{{ selected.plannedStartAt ? formatTime(selected.plannedStartAt) : '未设置' }}</dd>
+          <dt>实际开工</dt><dd>{{ selected.startedAt ? formatTime(selected.startedAt) : '未记录' }}</dd>
+          <dt>截止时间</dt><dd>{{ selected.dueAt ? formatTime(selected.dueAt) : '未设置' }}</dd>
+        </dl>
+      </section>
       <dl class="facts">
         <dt>执行人</dt>
         <dd class="person">
           <member-avatar v-if="assignee" :src="assignee.avatar" :name="assignee.nickname" :size="20" :role="assignee.role" />
           <span>{{ assignee?.nickname || '待分配' }}</span>
         </dd>
-        <dt>计划开始</dt><dd>{{ selected.plannedStartAt ? formatTime(selected.plannedStartAt) : '前置通过后' }}</dd>
-        <dt>截止时间</dt><dd>{{ selected.dueAt ? formatTime(selected.dueAt) : '未设置' }}</dd>
         <dt>开工方式</dt><dd>{{ selected.startMode === 'automatic' ? '满足条件自动开工' : '执行人手动开工' }}</dd>
         <dt>审核方式</dt><dd>{{ selected.reviewMode === 'executor' ? '提交即完成' : '人工审核' }}</dd>
         <template v-if="selected.reviewMode !== 'executor'">
@@ -103,6 +109,8 @@ export default {
 .inspector-heading { display:flex; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; gap:6px; }
 .inspector-heading h2 { font-size:16px; overflow-wrap:anywhere; }
 .inspector .facts { grid-template-columns:72px minmax(0,1fr); overflow-wrap:anywhere; }
+.inspector-time { padding:9px 11px; margin-top:10px; border:1px solid var(--line); border-radius:8px; background:var(--raised); }
+.inspector-time .facts { margin:5px 0 0; }
 .person { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
 .inspector-group { padding-top:10px; margin-top:11px; border-top:1px solid var(--line); }
 .inspector-group h3 { margin-bottom:4px; }

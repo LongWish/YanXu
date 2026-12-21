@@ -190,19 +190,28 @@
                 <button class="wb-control is-danger" :disabled="busy" @click="confirmMember('removeProjectMember', member, '移出项目')">移出项目</button>
               </view>
             </view>
-            <view v-for="member in formerMembers" :key="member.uid" class="record between">
-              <view class="fact-person"><member-avatar :src="member.avatar" :name="member.nickname" :size="24" :role="member.role" /><text>{{ member.nickname || '历史成员' }} · {{ member.status === 'removed' ? '已移出' : '已离组' }}</text></view>
-              <button v-if="owner && member.status === 'removed'" class="wb-control" :disabled="busy" @click="callMember('allowMemberRejoin', member)">允许重新加入</button>
-            </view>
+            <project-member-history v-if="owner && formerMembers.length" :key="project.projectId" :members="formerMembers"
+              :notice="memberRejoinNotice" :busy="busy" @set-rejoin="setMemberRejoin" />
           </view>
 
-          <view v-else-if="tab === 'activity'" class="single-panel">
-            <div class="panel-heading"><h2>项目动态</h2><div class="actions"><button class="secondary" @click="unread = !unread">{{ unread ? '显示全部' : '只看未读' }}</button><button class="secondary" :disabled="busy" @click="refreshTab">刷新</button></div></div><p class="muted">本项目发给我的通知</p>
-            <button class="personal-row" v-for="item in messages" :key="item.notificationId" @click="readMessage(item)">
-              <strong>{{ item.taskTitle || item.projectName }}</strong><span>{{ notificationLabels[item.type] || '任务动态' }}</span>
-              <small>{{ formatTime(item.createdAt) }} {{ item.readAt ? '' : ' · 未读' }}</small>
+          <view v-else-if="tab === 'activity'" class="single-panel project-activity">
+            <div class="activity-heading">
+              <div><h2>项目动态</h2><p>{{ unreadActivityCount }} 条未读 · {{ activity.length }} 条通知</p></div>
+              <div class="activity-actions">
+                <button class="wb-control" :aria-pressed="unread" @click="unread = !unread">只看未读</button>
+                <button class="wb-control" :disabled="busy || activity.length === unreadActivityCount" @click="clearReadActivity">清空已读</button>
+                <button class="wb-control" :disabled="busy" @click="refreshTab">刷新</button>
+              </div>
+            </div>
+            <button class="activity-row" v-for="item in messages" :key="item.notificationId" :class="{ 'is-unread': !item.readAt }" @click="readMessage(item)">
+              <span class="activity-content"><strong>{{ item.taskTitle || item.projectName }}</strong>
+                <small>{{ notificationLabels[item.type] || '任务动态' }}</small>
+              </span>
+              <span class="activity-meta"><span class="activity-state">{{ item.readAt ? '已读' : '未读' }}</span>
+                <small>{{ formatTime(item.createdAt) }}</small>
+              </span>
             </button>
-            <p v-if="!messages.length" class="empty">{{ busy ? '正在读取通知…' : '暂无通知。' }}</p>
+            <p v-if="!messages.length" class="empty">{{ busy ? '正在读取通知…' : unread ? '当前没有未读通知。' : '暂无通知。' }}</p>
           </view>
           <view v-else-if="tab === 'recycle'" class="single-panel">
             <view class="between"><text class="section-title">最近删除</text><button class="wb-control" :disabled="busy" @click="loadRecycle">刷新</button></view>
@@ -233,8 +242,8 @@
   </view>
 
     <view v-if="dialog" class="scrim" @click.self="close" @keydown.esc.stop.prevent="close">
-      <view ref="dialogPanel" class="dialog" :class="{ 'project-mode-dialog': dialog.kind === 'project' && dialog.step === 'mode' }"
-        role="dialog" aria-modal="true" :aria-label="dialog.title" tabindex="-1" @keydown.tab="trapProjectDialog">
+      <view ref="dialogPanel" class="dialog" :class="{ 'project-mode-dialog': dialog.kind === 'project' && dialog.step === 'mode', 'task-form-dialog': taskDialog }"
+        role="dialog" aria-modal="true" :aria-label="dialog.title" tabindex="-1" @keydown.tab="trapDialogFocus">
         <view class="between">
           <view v-if="dialog.kind === 'project' && dialog.step === 'mode'" class="mode-heading">
             <text class="mode-spark" aria-hidden="true">✦</text>
@@ -246,7 +255,7 @@
           <text v-else class="section-title">{{ dialog.title }}</text>
           <button class="wb-control" :disabled="busy" @click="close">关闭</button>
         </view>
-        <view v-if="failure" class="error" role="alert">{{ failure }}</view>
+        <view v-if="failure && !taskDialog" class="error" role="alert">{{ failure }}</view>
         <template v-if="dialog.kind === 'project'">
           <template v-if="dialog.step === 'mode'">
             <project-mode-picker :model-value="dialog.mode" :disabled="busy" @update:model-value="selectProjectMode" />
@@ -258,68 +267,28 @@
           <project-form v-else :value="dialog" :readonly="Boolean(dialog.id && !owner)" :busy="busy"
             @change="updateProjectDraft" @back="returnToProjectModes" @save="saveProject" @delete="deleteProject" @close="close" />
         </template>
-        <template v-else-if="dialog.kind === 'task'">
-          <text class="label">任务标题</text><input class="input" v-model="dialog.name" maxlength="200" :disabled="Boolean(dialog.id && dialog.status !== 'draft')" />
-          <template v-if="dialog.plan">
-            <view class="split">
-              <view>
-                <label for="task-planned-start" class="label">计划开始</label>
-                <workbench-date v-model="dialog.plannedStartAt" input-id="task-planned-start" label="计划开始"
-                  placeholder="选择开始时间" with-time default-time="09:00" :disabled="busy" />
-              </view>
-              <view>
-                <label for="task-due-time" class="label">截止时间</label>
-                <workbench-date v-model="dialog.dueAt" input-id="task-due-time" label="截止时间"
-                  placeholder="选择截止时间" with-time :disabled="busy" />
-              </view>
-            </view>
-            <text class="label">执行人</text>
-            <workbench-select :options="memberChoices" label-key="nickname" label="执行人"
-              :model-value="memberChoices.findIndex(item => item.uid === dialog.assigneeUid)" :disabled="busy" @update:model-value="pickAssignee" />
-            <text class="label">交付物</text><textarea class="input" v-model="dialog.deliverable" maxlength="4000" />
-            <text class="label">验收要求</text><textarea class="input" v-model="dialog.acceptanceCriteria" maxlength="4000" />
-            <text class="label">前置任务</text>
-            <checkbox-group @change="dialog.prerequisiteIds = $event.detail.value">
-              <label v-for="item in taskOptions" :key="item.taskId" class="check"><checkbox :value="item.taskId" :checked="dialog.prerequisiteIds.includes(item.taskId)" />{{ item.title }}</label>
-            </checkbox-group>
-          </template>
-          <template v-else-if="dialog.canExtend">
-            <label for="task-extended-due-time" class="label">延期截止时间</label>
-            <workbench-date v-model="dialog.dueAt" input-id="task-extended-due-time" label="延期截止时间"
-              placeholder="选择延期截止时间" with-time :clearable="false" :disabled="busy" />
-          </template>
-          <workflow-options v-model="dialog.modes" :personal="personalProject" :disabled="busy" />
-          <template v-if="dialog.status !== 'approved' && dialog.modes.reviewMode === 'manual'">
-          <text class="label">指定审核人（可多选，留空使用默认审核）</text>
-          <checkbox-group @change="dialog.reviewerUids = $event.detail.value">
-            <label v-for="member in reviewerChoices" :key="member.uid" class="check"><checkbox :value="member.uid" :checked="dialog.reviewerUids.includes(member.uid)" />{{ member.nickname }}</label>
-          </checkbox-group>
-          </template>
-          <template v-if="dialog.plan || dialog.canExtend">
-          <text class="label">交付材料</text>
-          <label class="check"><switch :checked="dialog.requireDeliveryMaterials" @change="dialog.requireDeliveryMaterials = $event.detail.value" />必须附交付材料（文件或链接）</label>
-          </template>
-          <view class="toolbar dialog-actions">
-            <button v-if="!dialog.id" class="wb-control" :disabled="busy" @click="saveTask(true)">保存草稿</button>
-            <button class="primary" :disabled="busy" @click="saveTask(false)">{{ dialog.id ? '保存任务' : '创建并发布' }}</button>
-            <button v-if="owner && dialog.canExtend" class="wb-control" :disabled="busy" @click="openHandoff(dialog.id)">交接执行人</button>
-          </view>
-        </template>
+        <task-form v-else-if="taskDialog" :value="dialog" :members="memberChoices" :reviewers="reviewerChoices"
+          :personal="personalProject" :can-handoff="owner && dialog.canExtend" :busy="busy" :error="failure"
+          @change="Object.assign(dialog, $event)" @assignee="pickAssignee" @save="saveTask" @handoff="openHandoff(dialog.id)" />
         <template v-else-if="dialog.kind === 'risk'">
           <p v-if="dialog.batch" class="hint">{{ dialog.batch.index }} / {{ dialog.batch.total }} · {{ taskNames[dialog.id] }}</p>
-          <template v-if="dialog.action === 'update_review_basis' && !dialog.graphOnly">
-            <text class="label">交付物</text><textarea class="input" v-model="dialog.deliverable" maxlength="4000" :disabled="busy" @input="dialog.preview = null" />
-            <text class="label">验收要求</text><textarea class="input" v-model="dialog.acceptanceCriteria" maxlength="4000" :disabled="busy" @input="dialog.preview = null" />
+          <template v-if="dialog.action === 'update_review_basis' && !dialog.link">
+            <component :is="'label'" for="review-deliverable" class="label">交付物</component>
+            <component :is="'textarea'" id="review-deliverable" class="wb-textarea" :value="dialog.deliverable" maxlength="4000"
+              :disabled="busy" @input="updateReviewFields({ deliverable: $event.target.value })" />
+            <component :is="'label'" for="review-criteria" class="label">验收要求</component>
+            <component :is="'textarea'" id="review-criteria" class="wb-textarea" :value="dialog.acceptanceCriteria" maxlength="4000"
+              :disabled="busy" @input="updateReviewFields({ acceptanceCriteria: $event.target.value })" />
             <text class="label">前置任务</text>
-            <checkbox-group @change="updateRiskDependencies">
-              <label v-for="item in taskOptions" :key="item.taskId" class="check"><checkbox :value="item.taskId" :checked="dialog.prerequisiteIds.includes(item.taskId)" :disabled="busy" />{{ item.title }}</label>
-            </checkbox-group>
+            <workbench-check-list :options="taskOptions" :model-value="dialog.prerequisiteIds" label="前置任务" value-key="taskId"
+              label-key="title" :disabled="busy" @update:model-value="updateReviewFields({ prerequisiteIds: $event })" />
           </template>
-          <template v-if="dialog.graphOnly">
+          <template v-if="dialog.link">
             <p class="review-link">{{ dialog.graphChange }}</p>
-            <text class="hint">{{ dialog.graphSummary }}</text>
+            <text class="hint">保存后的前置任务：{{ dialog.prerequisiteIds.map(id => taskNames[id] || id).join('、') || '无' }}</text>
             <text class="hint">正式前置参与成果复核。确认变更后才会写入工作网络。</text>
           </template>
+          <p v-if="dialog.reviewNotice" class="hint" role="status">{{ dialog.reviewNotice }}</p>
           <view v-if="dialog.preview" class="record">
             <text class="section-title">影响范围</text>
             <view v-for="item in dialog.preview.impacts" :key="item.taskId" class="muted">
@@ -329,9 +298,9 @@
             <text v-if="!dialog.preview.impacts.length" class="hint">没有受影响的成果状态。</text>
             <text v-if="!dialog.preview.canConfirm" class="hint">变更尚未生效。请项目组长在自己的工作台按相同内容重新预览并确认。</text>
           </view>
-          <template v-if="dialog.preview?.canConfirm">
+          <template v-if="dialog.preview?.canConfirm || (!dialog.preview && dialog.reasonRevealed)">
             <label class="label" for="review-change-reason">变更原因（确认时必填）</label>
-            <component :is="'textarea'" id="review-change-reason" class="input" :value="dialog.reason" maxlength="4000"
+            <component :is="'textarea'" id="review-change-reason" class="wb-textarea" :value="dialog.reason" maxlength="4000"
               required :disabled="busy" @input="dialog.reason = $event.target.value" />
           </template>
           <view class="toolbar dialog-actions">
@@ -349,11 +318,8 @@
           <p class="hint">任务会恢复到工作网络。原前置任务须仍可用。</p>
           <template v-if="dialog.reconnectOptions.length">
             <text class="label">重新连接可用的后续任务（选填）</text>
-            <checkbox-group @change="dialog.reconnect = $event.detail.value">
-              <label v-for="task in dialog.reconnectOptions" :key="task.taskId" class="check">
-                <checkbox :value="task.taskId" :checked="dialog.reconnect.includes(task.taskId)" :disabled="busy" />{{ task.title }}
-              </label>
-            </checkbox-group>
+            <workbench-check-list v-model="dialog.reconnect" :options="dialog.reconnectOptions" label="恢复后续依赖"
+              value-key="taskId" label-key="title" :disabled="busy" />
           </template>
           <p v-if="dialog.missingLinks" class="hint">另有 {{ dialog.missingLinks }} 条原后续依赖因任务状态或权限无法恢复。</p>
           <template v-if="dialog.adjustable">
@@ -368,9 +334,15 @@
           <view class="toolbar dialog-actions"><button class="primary" :disabled="busy" @click="restoreTask">确认恢复</button></view>
         </template>
         <template v-else-if="dialog.kind === 'password'">
-          <text class="label">旧密码</text><input class="input" type="password" v-model="dialog.oldPassword" maxlength="20" placeholder="请输入旧密码" />
-          <text class="label">新密码</text><input class="input" type="password" v-model="dialog.newPassword" maxlength="20" placeholder="6–20 位" />
-          <text class="label">确认新密码</text><input class="input" type="password" v-model="dialog.newPassword2" maxlength="20" placeholder="再次输入新密码" />
+          <component :is="'label'" for="password-current" class="label">旧密码</component>
+          <component :is="'input'" id="password-current" class="wb-input" :value="dialog.oldPassword" type="password" maxlength="20"
+            autocomplete="current-password" placeholder="请输入旧密码" :disabled="busy" @input="dialog.oldPassword = $event.target.value" />
+          <component :is="'label'" for="password-next" class="label">新密码</component>
+          <component :is="'input'" id="password-next" class="wb-input" :value="dialog.newPassword" type="password" maxlength="20"
+            autocomplete="new-password" placeholder="6–20 位" :disabled="busy" @input="dialog.newPassword = $event.target.value" />
+          <component :is="'label'" for="password-repeat" class="label">确认新密码</component>
+          <component :is="'input'" id="password-repeat" class="wb-input" :value="dialog.newPassword2" type="password" maxlength="20"
+            autocomplete="new-password" placeholder="再次输入新密码" :disabled="busy" @input="dialog.newPassword2 = $event.target.value" />
           <view class="toolbar dialog-actions"><button class="primary" :disabled="busy" @click="submitPassword">确认修改</button></view>
         </template>
 
@@ -394,9 +366,11 @@ import WorkbenchDate from '@/components/workbench-date/workbench-date.vue'
 import TaskInspector from '@/components/task-inspector/task-inspector.vue'
 import TaskDetail from '@/components/task-detail/task-detail.vue'
 import ProjectDelivery from '@/components/project-delivery/project-delivery.vue'
-import WorkflowOptions from '@/components/workflow-options/workflow-options.vue'
 import ProjectModePicker from '@/components/project-mode-picker/project-mode-picker.vue'
 import ProjectForm from '@/components/project-form/project-form.vue'
+import TaskForm from '@/components/task-form/task-form.vue'
+import ProjectMemberHistory from '@/components/project-member-history/project-member-history.vue'
+import WorkbenchCheckList from '@/components/workbench-check-list/workbench-check-list.vue'
 import WorkbenchConfirm from '@/components/workbench-confirm/workbench-confirm.vue'
 import PlanGraph from '@/components/plan-graph/plan-graph.vue'
 import MemberAvatar from '@/components/member-avatar/member-avatar.vue'
@@ -422,7 +396,7 @@ function valuesBy(items, key, value) {
 }
 
 export default {
-  components: { WorkbenchInvite, WorkbenchLoading, WorkbenchSidebar, WorkbenchSelect, WorkbenchDate, PersonalDesk, TaskInspector, TaskDetail, ProjectDelivery, PlanGraph, MemberAvatar, WorkflowOptions, ProjectModePicker, ProjectForm, WorkbenchConfirm },
+  components: { WorkbenchInvite, WorkbenchLoading, WorkbenchSidebar, WorkbenchSelect, WorkbenchDate, PersonalDesk, TaskInspector, TaskDetail, ProjectDelivery, PlanGraph, MemberAvatar, ProjectModePicker, ProjectForm, TaskForm, ProjectMemberHistory, WorkbenchCheckList, WorkbenchConfirm },
   data() {
     return {
       tabs: [
@@ -439,7 +413,7 @@ export default {
       detailId:'', detailVersion:'', detailBack:'personal', deliveryRequest:null, dependencyNotice:'',
       taskDate:'', onlyMine:false, localOrder:[], checked:[], batchMode:false, batchActionIndex:0,
       batchActions:[{ id:'withdraw_publication', label:'撤回派发' }, { id:'revoke_acceptance', label:'撤回验收' }],
-      projects: [], project: null, tasks: [], reviews: [], members: [], formerMembers: [], progress: null, inviteProject: null,
+      projects: [], project: null, tasks: [], reviews: [], members: [], formerMembers: [], memberRejoinNotice: null, progress: null, inviteProject: null,
       deletedProjects: [], deletedTasks: [], purgeJob: null,
       sidebarCollapsed: false, taskPaneOpen: false, taskPaneView: 'detail', taskQuery: '', taskFilterIndex: 0,
       taskFilters: [
@@ -452,7 +426,9 @@ export default {
     }
   },
   computed: {
-    messages() { return this.activity.filter(row => row.projectId === this.project?.projectId && (!this.unread || !row.readAt)) },
+    taskDialog() { return this.dialog?.kind === 'task' },
+    unreadActivityCount() { return this.activity.filter(row => !row.readAt).length },
+    messages() { return this.unread ? this.activity.filter(row => !row.readAt) : this.activity },
     myReviews() { return this.reviews.filter(row => row.canReview) },
     published() { return this.tasks.filter(task => task.status !== 'draft') },
     detailBackTitle() { return this.tabs.find(item => item.id === this.detailBack)?.title || '工作台' },
@@ -664,10 +640,23 @@ export default {
       if (!this.viewerUid) return
       if (this.tab === 'recycle') return this.loadRecycle()
       if (this.tab === 'activity' && this.project) {
-        return this.run(async () => {
-          this.activity = await listAll('listMyNotifications')
-        }, '正在读取项目动态…')
+        return this.run(() => this.readProjectActivity(this.project.projectId), '正在读取项目动态…')
       }
+    },
+    async readProjectActivity(projectId) {
+      const notifications = await listAll('listMyNotifications', { projectId })
+      this.activity = notifications.filter(item => item.projectId === projectId)
+    },
+    clearReadActivity() {
+      if (this.busy || this.activity.length === this.unreadActivityCount) return
+      const projectId = this.project.projectId
+      return this.confirmDialog('清空已读', '从我的列表清除本项目的已读通知。未读通知和其他成员的通知会保留。', () => this.run(async () => {
+        if (this.project?.projectId !== projectId) return
+        const { clearedCount } = await callProject('clearReadNotifications', { projectId })
+        this.activity = this.activity.filter(item => !item.readAt)
+        await this.readProjectActivity(projectId)
+        uni.showToast({ title: '已清空 ' + clearedCount + ' 条通知', icon: 'none' })
+      }, '正在清空已读通知…'))
     },
     async readMessage(item) {
       if (!item.readAt) await this.run(async () => { item.readAt = (await callProject('markRead', {notificationId:item.notificationId})).readAt })
@@ -790,13 +779,14 @@ export default {
       if (changed) {
         this.taskDate = ''; this.onlyMine = false
         this.checked = []; this.batchMode = false; this.batchActionIndex = 0
+        this.activity = []; this.unread = false
       }
       const query = { projectId }
       const [members, tasks, reviews, progress] = await Promise.all([
         listAll('listMembers', query), listAll('listProjectTasks', { ...query, includeDrafts: manager }),
         manager ? listAll('listPendingReviews', query) : [], callProject('getProjectProgress', query)
       ])
-      Object.assign(this, { project, members, tasks, reviews, progress, formerMembers: [] })
+      Object.assign(this, { project, members, tasks, reviews, progress, formerMembers: [], memberRejoinNotice: null })
       const prior = uni.getStorageSync('yx-order:' + this.layoutKey)
       const order = Array.isArray(prior) ? prior.filter(id => tasks.some(task => task.taskId === id)) : []
       this.localOrder = [...order, ...tasks.map(task => task.taskId).filter(id => !order.includes(id))]
@@ -821,27 +811,27 @@ export default {
       const item = editing ? this.project : null
       const initial = workflowSettings(item?.workflow)
       // #ifdef H5
-      this.projectDialogOpener = document.activeElement
+      this.dialogOpener = document.activeElement
       // #endif
       this.dialog = { kind: 'project', title: item ? '项目设置' : '新建项目', id: item?.projectId,
         name: item?.name || '', goal: item?.goal || '', dueAt: item?.dueAt ? formatTime(item.dueAt) : '',
         policy: item?.recheckPolicy || 'preserve', workflow: initial, mode: workflowMode(initial).id,
         step: item ? 'form' : 'mode', section: 'info', savedNotice: '', requestId: requestId(),
         customWorkflow: workflowSettings() }
-      this.focusProjectDialog()
+      this.focusDialog()
     },
-    focusProjectDialog(name = false) {
+    focusDialog(selector) {
       // #ifdef H5
       this.$nextTick(() => {
         const panel = this.$refs.dialogPanel?.$el || this.$refs.dialogPanel
-        const input = name && panel?.querySelector('#project-form-name')
+        const input = selector && panel?.querySelector(selector)
         const target = input || panel
         target?.focus()
       })
       // #endif
     },
-    trapProjectDialog(event) {
-      if (this.dialog?.kind !== 'project') return
+    trapDialogFocus(event) {
+      if (this.dialog?.kind !== 'project' && !this.taskDialog) return
       const controls = [...event.currentTarget.querySelectorAll('button:not([disabled]),uni-button:not([disabled]),input:not([disabled]),textarea:not([disabled]),[role=combobox]:not([disabled])')].filter(el => el.tabIndex >= 0 && el.getClientRects().length)
       if (!controls.length) { event.preventDefault(); return }
       const first = controls[0]
@@ -851,16 +841,16 @@ export default {
     },
     advanceProjectSetup() {
       this.dialog.step = 'form'
-      this.focusProjectDialog(true)
+      this.focusDialog('#project-form-name')
     },
     returnToProjectModes() {
       this.failure = ''
       this.dialog.step = 'mode'
-      this.focusProjectDialog()
+      this.focusDialog()
     },
     close() {
       if (this.busy) return
-      const opener = this.dialog?.kind === 'project' && this.projectDialogOpener
+      const opener = (this.dialog?.kind === 'project' || this.taskDialog) && this.dialogOpener
       this.dialog = null
       this.failure = ''
       if (opener) this.$nextTick(() => { if (opener.isConnected) opener.focus() })
@@ -903,8 +893,12 @@ export default {
     },
     editTask(task) {
       this.failure = ''
+      // #ifdef H5
+      this.dialogOpener = document.activeElement
+      // #endif
+      const title = task ? (task.status === 'draft' ? '编辑草稿' : '编辑任务') : '新建任务'
       this.dialog = {
-        kind: 'task', title: task ? '编辑任务' : '新建任务', id: task?.taskId, name: task?.title || '',
+        kind: 'task', title, id: task?.taskId, name: task?.title || '',
         status: task?.status, version: task?.version, plan: !task || editablePlan.includes(task.status), canExtend: ['in_progress', 'changes_requested'].includes(task?.status),
         dueAt: task?.dueAt ? formatTime(task.dueAt) : '',
         plannedStartAt: task?.plannedStartAt ? formatTime(task.plannedStartAt) : '',
@@ -914,10 +908,11 @@ export default {
           reviewMode: task?.reviewMode ?? workflowSettings(this.project?.workflow).reviewMode
         },
         deliverable: task?.deliverable || '', acceptanceCriteria: task?.acceptanceCriteria || '',
-        prerequisiteIds: [...(task?.prerequisiteIds || [])], reviewerUids: [...(task?.reviewerUids || (task?.reviewerUid ? [task.reviewerUid] : []))],
+        reviewerUids: [...(task?.reviewerUids || (task?.reviewerUid ? [task.reviewerUid] : []))],
         requireDeliveryMaterials: task?.requireDeliveryMaterials !== false,
         requestId: requestId()
       }
+      this.focusDialog('#new-task-title')
     },
     pickAssignee(index) {
       this.dialog.assigneeUid = this.memberChoices[index].uid
@@ -934,11 +929,14 @@ export default {
           const plan = {
             assigneeUid: d.assigneeUid || null, dueAt: fieldTime(d.dueAt, previous?.dueAt),
             plannedStartAt: fieldTime(d.plannedStartAt, previous?.plannedStartAt),
-            deliverable: d.deliverable.trim(), acceptanceCriteria: d.acceptanceCriteria.trim(), prerequisiteIds: d.prerequisiteIds,
+            deliverable: d.deliverable.trim(), acceptanceCriteria: d.acceptanceCriteria.trim(),
             requireDeliveryMaterials: d.requireDeliveryMaterials
           }
-          if (!stillDraft && (!plan.assigneeUid || !plan.dueAt || !plan.deliverable || !plan.acceptanceCriteria)) {
-            throw new Error('发布任务需要执行人、截止时间、交付物和验收要求')
+          if (!stillDraft) {
+            const required = [[plan.assigneeUid, '执行人'], [plan.dueAt, '截止时间'],
+              [plan.deliverable, '交付物'], [plan.acceptanceCriteria, '验收要求']]
+            const missing = required.filter(([value]) => !value).map(([, label]) => label)
+            if (missing.length) throw new Error('发布前请填写' + missing.join('、'))
           }
           Object.assign(fields, plan)
         } else if (d.canExtend) {
@@ -956,11 +954,15 @@ export default {
           const signature = JSON.stringify({ draft, ...fields })
           if (d.lastPayload && d.lastPayload !== signature) d.requestId = requestId()
           d.lastPayload = signature
-          task = await callProject('createTask', { projectId: this.project.projectId, requestId: d.requestId, draft, ...fields })
+          task = await callProject('createTask', { projectId: this.project.projectId, requestId: d.requestId, draft, prerequisiteIds: [], ...fields })
         }
         this.selectedId = task.taskId
         this.dialog = null
         await this.readProject(this.project.projectId)
+        if (!d.id) {
+          this.tab = 'plan'
+          this.$nextTick(() => this.$refs.workGraph?.locate(task))
+        }
       })
     },
     publish(task) {
@@ -1029,23 +1031,44 @@ export default {
       const prerequisiteIds = link?.prerequisiteIds ?? [...(task.prerequisiteIds || [])]
       this.dialog = { kind: 'risk', title, id: task.taskId,
         action, batch, reason: batch?.reason || '', deliverable: task.deliverable, acceptanceCriteria: task.acceptanceCriteria,
-        prerequisiteIds, graphOnly: Boolean(link),
+        prerequisiteIds, link, reasonRevealed: false, reviewNotice: '',
         graphChange: link ? (this.taskNames[link.from] || link.from) + ' → ' + task.title : '',
-        graphSummary: '保存后的前置任务：' + (prerequisiteIds.map(id => this.taskNames[id] || id).join('、') || '无'), preview: null }
+        preview: null }
     },
-    updateRiskDependencies(event) { this.dialog.prerequisiteIds = event.detail.value; this.dialog.preview = null },
-    riskPayload() {
-      const d = this.dialog
+    updateReviewFields(fields) {
+      Object.assign(this.dialog, fields, { preview: null, reviewNotice: '' })
+    },
+    riskPayload(d) {
       const payload = { taskId: d.id, action: d.action }
-      if (d.action === 'update_review_basis') payload.changes = d.graphOnly ? { prerequisiteIds: d.prerequisiteIds }
-        : { deliverable: d.deliverable.trim(), acceptanceCriteria: d.acceptanceCriteria.trim(), prerequisiteIds: d.prerequisiteIds }
+      if (d.link) payload.prerequisiteChange = { fromTaskId: d.link.from, present: d.link.adding }
+      else if (d.action === 'update_review_basis') payload.changes = {
+        deliverable: d.deliverable.trim(), acceptanceCriteria: d.acceptanceCriteria.trim(), prerequisiteIds: d.prerequisiteIds
+      }
       return payload
     },
+    async loadRiskPreview(dialog) {
+      try {
+        const preview = await callProject('previewReviewChange', this.riskPayload(dialog))
+        const prerequisites = dialog.link && preview.details?.find(item => item.field === 'prerequisiteIds')
+        if (prerequisites) dialog.prerequisiteIds = prerequisites.to
+        if (preview.canConfirm) dialog.reasonRevealed = true
+        dialog.preview = preview
+        return true
+      } catch (error) {
+        dialog.preview = null
+        if (!dialog.link || error.code !== 'NO_CHANGES') throw error
+        await this.readProject(this.project.projectId)
+        this.dialog = null
+        uni.showToast({ title: error.message, icon: 'none' })
+        return false
+      }
+    },
     previewRisk() {
+      const dialog = this.dialog
       return this.run(async () => {
-        this.dialog.preview = null
-        this.dialog.preview = await callProject('previewReviewChange', this.riskPayload())
-      })
+        dialog.reviewNotice = ''
+        await this.loadRiskPreview(dialog)
+      }, '正在预览影响…')
     },
     confirmRisk() {
       const dialog = this.dialog
@@ -1053,10 +1076,34 @@ export default {
       return this.run(async () => {
         const { preview: { revision, confirmation }, batch } = dialog
         const reason = dialog.reason.trim()
-        try { await callProject('confirmReviewChange', { ...this.riskPayload(), revision, confirmation, reason }) }
-        catch (error) { dialog.preview = null; throw error }
+        const projectId = this.project.projectId
+        dialog.reviewNotice = ''
+        try {
+          await callProject('confirmReviewChange', { ...this.riskPayload(dialog), revision, confirmation, reason })
+        } catch (error) {
+          if (error.code !== 'RECHECK_PREVIEW_STALE') throw error
+          if (!dialog.link && dialog.action !== 'revoke_acceptance') {
+            dialog.preview = null
+            throw error
+          }
+          dialog.reviewNotice = '正在按最新项目数据重新预览…'
+          try {
+            if (await this.loadRiskPreview(dialog)) dialog.reviewNotice = '影响预览已更新，请核对后再确认。'
+          } catch (previewError) {
+            dialog.reviewNotice = ''
+            throw previewError
+          }
+          return
+        }
         this.dialog = null
-        await this.readProject(this.project.projectId)
+        if (dialog.link) {
+          this.tasks = this.tasks.map(task => task.taskId === dialog.id ? { ...task, prerequisiteIds: dialog.prerequisiteIds } : task)
+        }
+        try { await this.readProject(projectId) }
+        catch (error) {
+          if (!dialog.link || isSessionError(error)) throw error
+          this.dependencyNotice = '前置关系已保存，项目列表刷新失败，可重新打开项目查看。'
+        }
         if (batch) this.nextAcceptanceWithdrawal(batch.remaining, batch.total, reason)
       })
     },
@@ -1096,6 +1143,27 @@ export default {
         else if (this.projects.length) await this.readProject(this.projects[0].projectId)
         else { this.project = null; this.selectedId = '' }
       })
+    },
+    setMemberRejoin(member, allowed) {
+      if (!this.owner || member.status !== 'removed') return
+      return this.run(async () => {
+        const projectId = this.project.projectId
+        this.memberRejoinNotice = null
+        let result
+        try { result = await callProject('allowMemberRejoin', { projectId, uid: member.uid, allowed }) }
+        catch (error) {
+          if (error.code === 'MEMBER_NOT_REMOVED') {
+            try { await this.readProject(projectId) } catch (_) { /* Keep the original conflict message. */ }
+          }
+          throw error
+        }
+        this.formerMembers = this.formerMembers.map(item => item.uid === result.uid ? { ...item, rejoinAllowed: result.rejoinAllowed } : item)
+        const name = '「' + member.nickname + '」'
+        this.memberRejoinNotice = {
+          uid: result.uid, allowed: result.rejoinAllowed,
+          text: result.rejoinAllowed ? '已允许' + name + '凭有效邀请码重新加入。' : '已撤销' + name + '的重新加入许可。'
+        }
+      }, '正在更新重新加入权限…')
     },
     confirmMember(method, member, title) {
       this.confirmDialog(title, title + ' · ' + member.nickname, () => this.callMember(method, member))
@@ -1296,6 +1364,7 @@ export default {
 .dialog{width:min(530px,100%);max-height:90vh;overflow:auto;padding:20px;background:linear-gradient(180deg,var(--paper),var(--soft));border:1px solid var(--accent-border);box-shadow:0 16px 75px var(--canvas-float-shadow),0 0 0 3px var(--tint);border-radius:14px;box-sizing:border-box}
 .dialog:focus{outline:none}
 .dialog .section-title{font-size:19px}
+.dialog.task-form-dialog{width:min(820px,100%);padding:clamp(14px,2.3vw,24px)}
 .dialog .review-link{margin-top:9px;font-weight:650;overflow-wrap:anywhere}
 .dialog.project-mode-dialog{
   width:min(1120px,100%);padding:clamp(18px,2.8vw,36px);border-radius:20px;
@@ -1315,14 +1384,7 @@ export default {
 @media(prefers-reduced-motion:reduce){.dialog.project-mode-dialog{animation:none}}
 .dialog-actions{justify-content:flex-end;margin-top:13px}
 .label{display:block;margin:8px 0 4px;font-size:12px;color:var(--muted);font-weight:600}
-.input{display:block;width:100%;min-height:38px;background:var(--raised);border:1px solid var(--line);border-radius:5px;color:var(--ink);padding:6px 8px;box-sizing:border-box;font-size:14px;font-family:inherit}
-textarea.input{height:60px;min-height:57px;resize:vertical}
-.split{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.check{display:inline-flex;align-items:center;gap:4px;margin:4px 10px 4px 0;font-size:12px}
 .error{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--danger);background:var(--danger-bg);border:1px solid var(--danger-line);border-radius:5px;padding:7px 8px;margin:8px 0}
-@media(max-width:690px) {
-  .split { grid-template-columns: 1fr; }
-}
 /* 头像与协作视觉 */
 .mast-user{display:flex;align-items:center;gap:8px;color:var(--ink);font-size:12px;font-weight:600;cursor:pointer}
 .mast-user-name{max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

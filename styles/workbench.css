@@ -323,6 +323,27 @@
 .yx-final .single-panel { margin-top: 16px; padding: 20px; min-height: 300px; background: var(--paper); border: 1px solid var(--line); border-radius: 11px; }
 .yx-final .single-panel > h2 { font-size: 19px; margin-bottom: 12px; }
 .yx-final .single-panel a { color: var(--accent); }
+.yx-final .project-activity { min-height: 0; }
+.yx-final .activity-heading, .yx-final .activity-actions {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+}
+.yx-final .activity-heading { margin-bottom: 14px; }
+.yx-final .activity-heading h2 { font-size: 19px; }
+.yx-final .activity-heading p { margin-top: 4px; color: var(--muted); font-size: 13px; }
+.yx-final .activity-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px;
+  width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-left-width: 3px; border-radius: 8px;
+  background: var(--raised); text-align: left; white-space: normal;
+}
+.yx-final .activity-row + .activity-row { margin-top: 7px; }
+.yx-final .activity-row.is-unread { border-left-color: var(--accent); background: var(--soft); }
+.yx-final .activity-row:hover { border-color: var(--accent-line); }
+.yx-final .activity-content { min-width: 0; overflow-wrap: anywhere; }
+.yx-final .activity-content small { display: block; margin-top: 2px; }
+.yx-final .activity-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.yx-final .activity-row small { color: var(--muted); font-size: 12px; }
+.yx-final .activity-state { padding: 2px 7px; border-radius: 12px; background: var(--paper); color: var(--muted); font-size: 11px; }
+.yx-final .is-unread .activity-state { background: var(--accent); color: var(--on-accent); font-weight: 700; }
 .yx-final #workspace-empty uni-button { margin-top: 10px; }
 .yx-final .record { padding: 13px; margin-top: 9px; border: 1px solid var(--line); border-radius: 8px; }
 .yx-final .record .meta { color: var(--muted); font-size: 12px; margin: 3px 0; }

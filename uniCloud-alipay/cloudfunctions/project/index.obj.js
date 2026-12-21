@@ -3,9 +3,9 @@ const projects = require('./projects')
 const { runTaskAutomation, ...tasks } = require('./tasks')
 const { methods: deletionMethods, processDeletionJobs } = require('./deletion-jobs')
 const { cleanupAttachments } = require('./attachments')
-const { BusinessError, activeMemberStatus, command, db, ensure, getDoc, member, page, requiredText } = require('./db')
+const { BusinessError, activeMemberStatus, activeRecord, command, db, ensure, getDoc, member, page, requiredText } = require('./db')
 
-function notificationView({ _id, eventKey, recipientUid, ...message }) {
+function notificationView({ _id, eventKey, recipientUid, clearedAt, ...message }) {
   return { ...message, notificationId: _id, readAt: message.readAt ?? null }
 }
 
@@ -23,7 +23,12 @@ function hiddenTask(task) {
 
 const notifications = {
   async listMyNotifications(uid, input) {
-    const result = await page('notifications', { recipientUid: uid }, input, [['createdAt', 'desc']])
+    const filter = { recipientUid: uid, clearedAt: command.exists(false) }
+    if (input.projectId !== undefined) {
+      filter.projectId = requiredText(input.projectId, '项目 ID', 128)
+      await member(db, filter.projectId, uid)
+    }
+    const result = await page('notifications', filter, input, [['createdAt', 'desc']])
     if (!result.items.length) return result
     const projectIds = [...new Set(result.items.map(row => row.projectId))]
     const { data: memberships } = await db.collection('project_members')
@@ -49,18 +54,28 @@ const notifications = {
   async markRead(uid, input) {
     const notificationId = requiredText(input.notificationId, '消息 ID', 128)
     const message = await getDoc(db, 'notifications', notificationId)
-    ensure(message && message.recipientUid === uid, 'NOT_FOUND', '消息不存在')
+    ensure(message && message.recipientUid === uid && !message.clearedAt, 'NOT_FOUND', '消息不存在')
     await member(db, message.projectId, uid)
     if (message.taskId) {
       ensure(!hiddenTask(await getDoc(db, 'tasks', message.taskId)), 'NOT_FOUND', '消息关联的任务已不可见')
     }
-    if (message.readAt !== undefined) return notificationView(message)
+    if (message.readAt != null) return notificationView(message)
     const readAt = Date.now()
     const result = await db.collection('notifications').where({
-      _id: notificationId, recipientUid: uid, readAt: command.exists(false)
+      _id: notificationId, recipientUid: uid, readAt: activeRecord(), clearedAt: command.exists(false)
     }).update({ readAt })
     const updated = result.updated ? { ...message, readAt } : await getDoc(db, 'notifications', notificationId)
+    ensure(updated && !updated.clearedAt, 'NOT_FOUND', '消息不存在')
     return notificationView(updated)
+  },
+
+  async clearReadNotifications(uid, input) {
+    const projectId = requiredText(input.projectId, '项目 ID', 128)
+    await member(db, projectId, uid)
+    const result = await db.collection('notifications').where({
+      recipientUid: uid, projectId, readAt: command.gt(0), clearedAt: command.exists(false)
+    }).update({ clearedAt: Date.now() })
+    return { clearedCount: result.updated }
   }
 }
 

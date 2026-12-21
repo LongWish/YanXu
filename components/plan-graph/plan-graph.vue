@@ -80,8 +80,8 @@
     <view class="graph-footer">
       <view class="graph-legend"><span><i></i> 前置 → 后续</span><span><i class="waiting-line"></i> 前置未通过</span><span v-if="diagram.referenceCount"><i class="reference-line"></i> 关联标记</span></view>
       <view class="layout-actions">
-        <button class="wb-control is-quiet" :disabled="!undoStack.length" @click="undoLayout">撤销</button>
-        <button class="wb-control is-quiet" :disabled="!redoStack.length" @click="redoLayout">重做</button>
+        <button class="wb-control is-quiet" title="撤销上一次拖动卡片或整理布局" :disabled="!undoStack.length" @click="undoLayout">撤销布局</button>
+        <button class="wb-control is-quiet" title="重新应用刚撤销的布局" :disabled="!redoStack.length" @click="redoLayout">重做布局</button>
         <button class="wb-control is-quiet" :aria-pressed="snapEnabled" @click="snapEnabled = !snapEnabled">{{ snapEnabled ? '吸附已开启' : '吸附已关闭' }}</button>
         <span aria-live="polite">{{ saveLabel }}</span>
       </view>

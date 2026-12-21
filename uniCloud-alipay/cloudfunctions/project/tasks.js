@@ -353,6 +353,13 @@ function reviewChangeInput(input) {
   const action = input.action
   ensure(['revoke_acceptance', 'update_review_basis'].includes(action), 'INVALID_INPUT', '复核变更类型无效')
   if (action === 'revoke_acceptance') return { action }
+  if (input.prerequisiteChange !== undefined) {
+    const link = input.prerequisiteChange
+    ensure(!input.changes && link && typeof link.present === 'boolean', 'INVALID_INPUT', '请指定要添加或移除的前置关系')
+    return { action, prerequisiteChange: {
+      fromTaskId: requiredText(link.fromTaskId, '前置任务 ID', 128), present: link.present
+    } }
+  }
   const changes = input.changes
   ensure(changes && typeof changes === 'object' && !Array.isArray(changes) && Object.keys(changes).length &&
     Object.keys(changes).every(key => ['deliverable', 'acceptanceCriteria', 'prerequisiteIds'].includes(key)),
@@ -366,11 +373,19 @@ function reviewChangeInput(input) {
 }
 
 function reviewChangePlan(project, revision, task, graph, actor, change) {
-  const { action, changes = {} } = change
+  const { action, prerequisiteChange } = change
+  let { changes = {} } = change
   const revoke = action === 'revoke_acceptance'
   ensure(task.status === 'approved' || (!revoke && reviewStates.includes(task.status)),
     'TASK_LOCKED', '当前任务状态无法执行此复核变更')
   ensure(task.currentSubmissionId, 'REVIEW_CONFLICT', '当前任务没有可处理的成果版本')
+  if (prerequisiteChange) {
+    const { fromTaskId, present } = prerequisiteChange
+    ensure(task.prerequisiteIds.includes(fromTaskId) !== present, 'NO_CHANGES',
+      present ? '这条前置关系已存在' : '这条前置关系已移除')
+    const prerequisiteIds = present ? [...task.prerequisiteIds, fromTaskId] : task.prerequisiteIds.filter(id => id !== fromTaskId)
+    changes = { prerequisiteIds: prerequisiteIds.sort() }
+  }
   if (changes.prerequisiteIds) {
     dependencies(changes.prerequisiteIds, graph, task._id)
     checkPrerequisites(changes.prerequisiteIds, graph, task.projectId, false)
@@ -419,9 +434,13 @@ function reviewChangePlan(project, revision, task, graph, actor, change) {
       fromStatus: previous.status, toStatus: after.status, blockingTaskIds: after.blockingTaskIds
     }
   })
+  // The display can move from scheduled to ready as time passes without a project write.
+  const confirmedEffects = impacts.map(({ taskId, submissionId, blockingTaskIds }) => [
+    taskId, submissionId, graph.get(taskId).status, projected.get(taskId).status, [...blockingTaskIds].sort()
+  ]).sort(([left], [right]) => left.localeCompare(right))
   return {
     revision, recheckPolicy, requiresOwner, canConfirm: !requiresOwner || actor.role === 'owner',
-    confirmation: hash(JSON.stringify([project._id, revision, task._id, change, impacts])), impacts, details
+    confirmation: hash(JSON.stringify([project._id, revision, task._id, recheckPolicy, change, details, confirmedEffects])), impacts, details
   }
 }
 
@@ -826,7 +845,7 @@ module.exports = {
         const row = graph.get(impact.taskId)
         const isSource = row._id === task._id
         if (!isSource && impact.toStatus !== 'recheck') continue
-        const patch = isSource ? { ...change.changes } : {}
+        const patch = isSource ? Object.fromEntries(plan.details.map(({ field, to }) => [field, to])) : {}
         const submission = await getDoc(transaction, 'task_submissions', row.currentSubmissionId)
         const valid = row.status === 'approved'
           ? submission?.taskId === row._id && submission.reviewStatus === 'approved'

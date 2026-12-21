@@ -11,6 +11,7 @@
     "eventKey": {"bsonType":"string"},
     "createdAt": {"bsonType":"timestamp"},
     "submissionId": {"bsonType":"string"},
-    "readAt": {"bsonType":"timestamp"}
+    "readAt": {"bsonType":"timestamp"},
+    "clearedAt": {"bsonType":"timestamp"}
   }
 }

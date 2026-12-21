@@ -22,7 +22,7 @@
       <div>
         <label for="project-form-goal">项目目标</label>
         <p v-if="readonly" class="read-value">{{ value.goal }}</p>
-        <component :is="'textarea'" v-else id="project-form-goal" class="project-goal-input" :value="value.goal" aria-label="项目目标"
+        <component :is="'textarea'" v-else id="project-form-goal" class="wb-textarea project-goal-input" :value="value.goal" aria-label="项目目标"
           maxlength="4000" :disabled="busy" @input="field('goal', $event.target.value)" />
       </div>
       <div>
@@ -106,8 +106,7 @@ export default {
 .settings-tabs { border-bottom: 1px solid var(--line); padding-bottom: 8px; }
 .project-fields { display: grid; gap: 13px; }
 .project-fields label { display: block; margin-bottom: 5px; color: var(--muted); font-size: 13px; font-weight: 650; }
-.project-goal-input { width: 100%; min-height: 104px; padding: 8px 10px; resize: vertical; border: 1px solid var(--line); border-radius: 7px; background: var(--raised); color: var(--ink); font: inherit; }
-.project-goal-input:focus { outline: none; border-color: var(--accent-line); box-shadow: 0 0 0 2px var(--tint); }
+.project-fields .project-goal-input { min-height: 104px; }
 .read-value { white-space: pre-wrap; overflow-wrap: anywhere; }
 .mode-summary, .readonly-workflow { border: 1px solid var(--line); border-radius: 9px; background: var(--raised); padding: 9px 11px; }
 .mode-summary { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; }

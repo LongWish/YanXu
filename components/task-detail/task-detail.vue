@@ -13,17 +13,20 @@
       <div class="task-detail-layout"><div class="task-detail-column">
       <view class="detail-card task-summary">
         <view class="row"><text class="section">任务要求</text><text class="pill" :class="[task.status, {late: task.overdue}]">{{ statusLabels[task.status] }}{{ task.overdue ? ' · 逾期' : '' }}</text></view>
-        <view v-if="!delivery" class="pair task-facts">
-          <view class="metric-card assignee-card">
+        <dl class="task-time-summary" aria-label="任务时间">
+          <div class="metric-card"><dt class="meta">计划开始</dt><dd class="entry-title">{{ task.plannedStartAt ? formatTime(task.plannedStartAt) : '未设置' }}</dd></div>
+          <div class="metric-card"><dt class="meta">实际开工</dt><dd class="entry-title">{{ task.startedAt ? formatTime(task.startedAt) : '未记录' }}</dd></div>
+          <div class="metric-card"><dt class="meta">截止时间</dt><dd class="entry-title">{{ task.dueAt ? formatTime(task.dueAt) : '未设置' }}</dd></div>
+        </dl>
+        <view v-if="!delivery" class="task-facts">
+          <view class="metric-card">
             <text class="meta">执行人</text>
             <view class="person-line">
               <member-avatar :src="avatars[task.assigneeUid]" :name="people[task.assigneeUid]" :size="24" :role="roleOf(task.assigneeUid)" />
               <text class="entry-title">{{ people[task.assigneeUid] || '待分配' }}</text>
             </view>
           </view>
-          <view class="metric-card"><text class="meta">截止时间</text><text class="entry-title">{{ formatTime(task.dueAt) }}</text></view>
         </view>
-        <text v-if="!delivery && task.plannedStartAt" class="meta">计划开始 {{ formatTime(task.plannedStartAt) }}</text>
         <text v-if="!delivery" class="meta">{{ task.startMode === 'automatic' ? '满足条件自动开工' : '手动开工' }} · {{ task.reviewMode === 'executor' ? '执行人确认完成' : '人工审核' }}</text>
         <view v-if="task.reviewMode !== 'executor' || task.canReview" class="reviewer-line">
           <text class="label">审核人</text>
@@ -447,7 +450,9 @@ export default {
 .row,.person-line,.attach-row,.actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 .row { justify-content:space-between; }
 .task-detail .actions { justify-content:flex-start; margin-top:9px; }
-.pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin:12px 0; }
+.task-time-summary { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 120px),1fr)); gap:7px; margin:11px 0; }
+.task-time-summary dd { margin:3px 0 0; overflow-wrap:anywhere; }
+.task-facts { margin:10px 0; }
 .metric-card { border:1px solid var(--line); border-radius:8px; padding:9px 10px; background:var(--paper); }
 .entry-title { font-weight:680; overflow-wrap:anywhere; }
 .pill,.notice { padding:5px 8px; border-radius:6px; color:var(--accent-strong); background:var(--soft); font-size:12px; }

@@ -327,15 +327,17 @@ module.exports = {
   async allowMemberRejoin(uid, input) {
     const projectId = requiredText(input.projectId, '项目 ID', 128)
     const targetUid = requiredText(input.uid, '成员 ID', 128)
+    const { allowed = true } = input
+    ensure(typeof allowed === 'boolean', 'INVALID_INPUT', '重新加入资格需为布尔值')
     return projectWrite(projectId, async transaction => {
       await member(transaction, projectId, uid, ['owner'])
       const id = identifier(projectId, targetUid)
       const target = await getDoc(transaction, 'project_members', id)
       ensure(target?.status === 'removed', 'MEMBER_NOT_REMOVED', '此账号没有被该项目移除')
-      if (target.rejoinAllowed !== true) {
-        await transaction.collection('project_members').doc(id).update({ rejoinAllowed: true })
+      if ((target.rejoinAllowed === true) !== allowed) {
+        await transaction.collection('project_members').doc(id).update({ rejoinAllowed: allowed })
       }
-      return { projectId, uid: targetUid, status: 'removed', rejoinAllowed: true }
+      return { projectId, uid: targetUid, status: 'removed', rejoinAllowed: allowed }
     })
   }
 }

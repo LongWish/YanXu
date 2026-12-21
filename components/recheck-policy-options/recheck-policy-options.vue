@@ -6,7 +6,7 @@
       @change="select($event.detail.value)">
       <label v-for="option in options" :key="option.id" class="policy-option" :class="{ selected: option.id === modelValue, 'is-disabled': disabled }" @click="select(option.id)">
         <!-- #ifdef H5 -->
-        <component :is="'input'" type="radio" name="project-recheck-policy" :value="option.id" :checked="option.id === modelValue"
+        <component :is="'input'" class="policy-radio" type="radio" name="project-recheck-policy" :value="option.id" :checked="option.id === modelValue"
           :disabled="disabled" :aria-labelledby="'policy-title-' + option.id" :aria-describedby="'policy-help-' + option.id"
           @click.stop @change.stop="select(option.id)" />
         <!-- #endif -->
@@ -75,7 +75,7 @@ export default {
 }
 .policy-option.is-disabled { cursor: not-allowed; }
 .policy-option.selected { background: var(--soft); border-color: var(--accent-line); }
-.policy-option input { flex: none; margin: 3px 0 0; accent-color: var(--accent); }
+.policy-radio { flex: none; margin: 3px 0 0; accent-color: var(--accent); }
 .policy-copy { min-width: 0; display: grid; gap: 1px; color: var(--muted); font-size: 12px; line-height: 1.45; }
 .policy-copy strong { color: var(--ink); font-size: 13px; }
 </style>

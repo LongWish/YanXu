@@ -20,14 +20,20 @@ function query(tables, name, filter) {
   let size = Infinity
   let fields
   const order = []
+  const matchingRows = () => Object.values(tables[name]).filter(row =>
+    Object.entries(filter).every(([key, condition]) => matches(key.split('.').reduce((value, part) => value?.[part], row), condition)))
   const chain = {
     orderBy: (field, direction) => { order.push([field, direction]); return chain },
     skip: count => { start = count; return chain },
     limit: count => { size = count; return chain },
     field: selection => { fields = Object.keys(selection); return chain },
+    update: async patch => {
+      const rows = matchingRows()
+      for (const row of rows) Object.assign(row, patch)
+      return { updated: rows.length }
+    },
     get: async () => {
-      const rows = Object.values(tables[name]).filter(row =>
-        Object.entries(filter).every(([key, condition]) => matches(key.split('.').reduce((value, part) => value?.[part], row), condition)))
+      const rows = matchingRows()
       rows.sort((a, b) => {
         for (const [key, direction] of order) {
           if (a[key] !== b[key]) return (a[key] < b[key] ? -1 : 1) * (direction === 'asc' ? 1 : -1)
@@ -730,6 +736,47 @@ test('owner confirmation binds the project revision and proposed fields, with no
   assert.equal(live.tasks.B.status, 'recheck')
 })
 
+test('scheduled display changes do not invalidate an otherwise unchanged review confirmation', async context => {
+  seed()
+  let now = 100
+  context.mock.method(Date, 'now', () => now)
+  reviewedTask('A')
+  task('B', 'not_started', ['A'])
+  live.tasks.B.plannedStartAt = 200
+  const input = { taskId: 'A', action: 'revoke_acceptance', reason: '复测' }
+  const preview = await tasks.previewReviewChange('one', input)
+  assert.equal(preview.impacts.find(item => item.taskId === 'B').fromStatus, 'scheduled')
+  now = 201
+  const result = await confirmChange('one', input, preview)
+  assert.equal(result.errCode, 0)
+  assert.equal(result.data.impacts.find(item => item.taskId === 'B').fromStatus, 'ready')
+  assert.equal(live.tasks.A.status, 'changes_requested')
+  assert.equal(live.tasks.B.status, 'not_started')
+})
+
+test('re-previewing an incremental link preserves prerequisites saved concurrently', async () => {
+  seed()
+  reviewedTask('A')
+  reviewedTask('B')
+  reviewedTask('C', 'recheck')
+  const edit = fromTaskId => ({
+    taskId: 'C', action: 'update_review_basis', prerequisiteChange: { fromTaskId, present: true }, reason: '补前置'
+  })
+  const first = await tasks.previewReviewChange('one', edit('A'))
+  const other = await tasks.previewReviewChange('two', edit('B'))
+  assert.equal((await confirmChange('two', edit('B'), other)).errCode, 0)
+  assert.equal((await confirmChange('one', edit('A'), first)).errCode, 'RECHECK_PREVIEW_STALE')
+  const refreshed = await tasks.previewReviewChange('one', edit('A'))
+  assert.deepEqual(refreshed.details, [{ field: 'prerequisiteIds', from: ['B'], to: ['A', 'B'] }])
+  assert.equal((await confirmChange('one', edit('A'), refreshed)).errCode, 0)
+  assert.deepEqual(live.tasks.C.prerequisiteIds, ['A', 'B'])
+  assert.equal((await invoke('one', 'previewReviewChange', edit('A'))).errCode, 'NO_CHANGES')
+  const remove = { ...edit('A'), prerequisiteChange: { fromTaskId: 'A', present: false } }
+  const removal = await tasks.previewReviewChange('one', remove)
+  assert.equal((await confirmChange('one', remove, removal)).errCode, 0)
+  assert.deepEqual(live.tasks.C.prerequisiteIds, ['B'])
+})
+
 test('task pages query only one page and load its prerequisite status across the page boundary', async () => {
   seed()
   task('A', 'not_started', ['Z'], 1000)
@@ -759,6 +806,27 @@ test('old notifications gain project and task names and remain readable when a r
   assert.equal(response.errCode, 0)
   assert.deepEqual(response.data.items.map(row => [row.notificationId, row.projectName, row.taskTitle]),
     [['n1', '实验汇报', '作图'], ['n2', '实验汇报', null]])
+})
+
+test('clears only the caller’s read notifications in the selected project', async () => {
+  seed()
+  live.projects.q = { _id: 'q', name: '另一项目' }
+  live.project_members[identifier('q', 'worker')] = { projectId: 'q', uid: 'worker', role: 'member' }
+  for (const [id, projectId, recipientUid, readAt] of [
+    ['p-read', 'p', 'worker', 1], ['p-unread', 'p', 'worker', null],
+    ['p-owner', 'p', 'one', 1], ['q-read', 'q', 'worker', 1]
+  ]) {
+    live.notifications[id] = { _id: id, projectId, recipientUid, taskId: 'T', readAt, createdAt: 1 }
+  }
+  assert.deepEqual((await invoke('worker', 'clearReadNotifications', { projectId: 'p' })).data, { clearedCount: 1 })
+  assert.deepEqual((await invoke('worker', 'clearReadNotifications', { projectId: 'p' })).data, { clearedCount: 0 })
+  assert.ok(live.notifications['p-read'].clearedAt)
+  assert.equal((await invoke('worker', 'markRead', { notificationId: 'p-read' })).errCode, 'NOT_FOUND')
+  assert.deepEqual((await invoke('worker', 'listMyNotifications', { projectId: 'p' })).data.items.map(row => row.notificationId), ['p-unread'])
+  assert.deepEqual((await invoke('worker', 'listMyNotifications', {})).data.items.map(row => row.notificationId), ['p-unread', 'q-read'])
+  assert.equal((await invoke('one', 'listMyNotifications', { projectId: 'p' })).data.items[0].notificationId, 'p-owner')
+  assert.equal((await invoke('one', 'clearReadNotifications', { projectId: 'q' })).errCode, 'FORBIDDEN')
+  assert.ok((await invoke('worker', 'markRead', { notificationId: 'p-unread' })).data.readAt > 0)
 })
 
 test('registration permits users while protecting the administrator initialization path', () => {
@@ -853,8 +921,18 @@ test('removal retains history and blocks the old invitation until the owner allo
   assert.equal(former.status, 'removed')
   assert.equal(former.lastDeparture, undefined)
   assert.equal((await invoke('one', 'allowMemberRejoin', target)).errCode, 0)
+  const permitted = (await invoke('one', 'listMemberHistory', { projectId })).data.items[0]
+  assert.equal(permitted.rejoinAllowed, true)
+  assert.equal(permitted.status, 'removed')
+  assert.equal((await invoke('worker', 'allowMemberRejoin', { ...target, allowed: false })).errCode, 'FORBIDDEN')
+  assert.equal((await invoke('one', 'allowMemberRejoin', { ...target, allowed: 'false' })).errCode, 'INVALID_INPUT')
+  const revoked = await invoke('one', 'allowMemberRejoin', { ...target, allowed: false })
+  assert.equal(revoked.data.rejoinAllowed, false)
+  assert.equal((await invoke('two', 'joinProject', { code })).errCode, 'REJOIN_BLOCKED')
+  assert.equal((await invoke('one', 'allowMemberRejoin', { ...target, allowed: true })).data.rejoinAllowed, true)
   assert.equal((await invoke('two', 'getProject', { projectId })).errCode, 'FORBIDDEN')
   assert.equal((await invoke('two', 'joinProject', { code })).data.role, 'member')
+  assert.equal((await invoke('one', 'allowMemberRejoin', { ...target, allowed: false })).errCode, 'MEMBER_NOT_REMOVED')
   const history = await invoke('one', 'listMemberHistory', { projectId })
   assert.deepEqual(history.data.items.map(row => [row.uid, row.status, row.lastDeparture.status]), [['two', 'active', 'removed']])
   assert.equal((await invoke('two', 'leaveProject', { projectId })).data.lastDeparture.by, 'two')

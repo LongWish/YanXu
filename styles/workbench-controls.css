@@ -50,11 +50,22 @@
 .yx-final .wb-control.is-danger { color: var(--danger); }
 .yx-final .wb-control.is-danger:hover:not(:disabled) { background: var(--danger-bg); border-color: var(--danger-line); color: var(--danger); }
 
-.yx-final .wb-input {
+.yx-final :is([role="dialog"], [role="alertdialog"]) { scrollbar-width: thin; scrollbar-color: var(--accent-line) transparent; }
+html.yx-themed:has(.yx-final) uni-toast :is(.uni-toast, .uni-sample-toast) {
+  display: flex; flex-direction: row; align-items: center; gap: 8px;
+  top: auto; left: auto; right: 16px; bottom: 16px; transform: none;
+  width: max-content; height: auto; max-width: min(360px, calc(100vw - 32px));
+  padding: 9px 13px; border: 1px solid var(--accent-border); border-radius: 8px;
+  background: var(--paper); color: var(--ink); box-shadow: 0 8px 24px var(--canvas-float-shadow);
+}
+html.yx-themed:has(.yx-final) uni-toast :is(.uni-toast__content, .uni-simple-toast__text) {
+  margin: 0; padding: 0; color: var(--ink); font-size: 13px; text-align: left;
+}
+html.yx-themed:has(.yx-final) uni-toast .uni-toast__icon { width: 16px !important; height: 16px !important; }
+html.yx-themed:has(.yx-final) uni-toast .uni-toast__icon path { fill: var(--accent); }
+.yx-final .wb-input, .yx-final .wb-textarea {
   width: 100%;
   min-width: 0;
-  height: 36px;
-  padding: 0 10px;
   border: 1px solid var(--line);
   border-radius: 7px;
   background: var(--raised);
@@ -63,8 +74,10 @@
   font-size: 14px;
   line-height: 1.4;
 }
-.yx-final .wb-input::placeholder, .yx-final .wb-input .uni-input-placeholder { color: var(--muted); opacity: 1; }
-.yx-final .wb-input:focus-within { outline: none; border-color: var(--accent-line); box-shadow: 0 0 0 2px var(--tint); }
+.yx-final .wb-input { height: 36px; padding: 0 10px; }
+.yx-final .wb-textarea { display: block; min-height: 72px; padding: 8px 10px; resize: vertical; }
+.yx-final .wb-input::placeholder, .yx-final .wb-textarea::placeholder, .yx-final .wb-input .uni-input-placeholder { color: var(--muted); opacity: 1; }
+.yx-final .wb-input:focus-within, .yx-final .wb-textarea:focus { outline: none; border-color: var(--accent-line); box-shadow: 0 0 0 2px var(--tint); }
 .yx-final .wb-input .uni-input-input:focus { outline: none; box-shadow: none; }
 
 .yx-final .wb-chevron {
