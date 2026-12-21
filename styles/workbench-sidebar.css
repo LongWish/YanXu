@@ -1,0 +1,144 @@
+.yx-final .app-sidebar {
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 62px minmax(0, 1fr) auto;
+  background: var(--sidebar);
+  border-right: 1px solid var(--border-soft);
+  z-index: 8;
+}
+.yx-final .sidebar-head, .yx-final .sidebar-foot { display: flex; align-items: center; gap: 11px; padding: 0 12px; }
+.yx-final .sidebar-head { border-bottom: 1px solid var(--border-soft); }
+.yx-final .sidebar-wordmark { display: flex; align-items: center; gap: 7px; color: var(--ink); font-weight: 740; font-size: 18px; line-height: 1.18; white-space: nowrap; }
+.yx-final .sidebar-wordmark small { display: block; margin-top: 2px; color: var(--muted); font-size: 9px; font-weight: 570; }
+.yx-final .brand-mark { width: 20px; height: 22px; display: block; border-radius: 61% 10% 62% 40%; background: linear-gradient(45deg,var(--accent-strong),var(--accent-line)); transform: skew(-13deg) rotate(-9deg); }
+.yx-final .rail-toggle { display: grid; place-items: center; width: 36px; height: 36px; flex: 0 0 36px; background: var(--raised); color: var(--accent); border: 1px solid var(--accent-border); border-radius: 10px; }
+.yx-final .rail-toggle:hover { background: var(--soft-hover); }
+.yx-final .sidebar-content { min-width: 0; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; padding: 12px 10px; }
+.yx-final .side-item { position: relative; display: grid; grid-template-columns: 36px minmax(0,1fr) auto; align-items: center; width: 100%; min-height: 36px; padding: 0 7px 0 2px; gap: 4px; color: var(--muted); text-align: left; font-size: 13px; border: 1px solid transparent; border-radius: 8px; background: transparent; }
+.yx-final .side-item > span { overflow: hidden; text-overflow: ellipsis; }
+.yx-final .side-item > .icon { align-self: center; justify-self: center; flex-shrink: 0; }
+.yx-final .side-item:hover { background: var(--soft); color: var(--ink); }
+.yx-final .side-item.selected { background: var(--soft); border-color: var(--accent-border); color: var(--accent-strong); font-weight: 680; }
+.yx-final .sidebar-content uni-button.side-item[disabled],
+.yx-final .sidebar-content uni-button[disabled]:not(.side-item) { background: transparent; color: var(--muted); }
+.yx-final .sidebar-content uni-button.side-item.selected[disabled],
+.yx-final .sidebar-content uni-button.side-create[disabled],
+.yx-final .sidebar-content .project-list uni-button[aria-current="true"][disabled] {
+  background: var(--soft);
+  color: var(--accent-strong);
+}
+.yx-final .side-create { background: var(--soft); border-color: var(--accent-border); color: var(--accent-strong); margin-bottom: 6px; }
+.yx-final .side-create:hover { background: var(--soft-hover); }
+.yx-final .side-item kbd { color: var(--muted); font: 10px/1.4 "IBM Plex Mono", Consolas, monospace; border: 1px solid var(--accent-border); border-radius: 4px; padding: 1px 3px; }
+.yx-final .side-nav { padding-top: 8px; }
+.yx-final .side-nav h2 { padding: 12px 6px 5px; color: var(--muted); white-space: nowrap; font-size: 11px; }
+.yx-final .side-item b { font: 650 10px/1.4 var(--numbers); background: var(--soft); color: var(--accent-strong); padding: 1px 5px; border-radius: 4px; }
+.yx-final .sidebar-projects { border-top: 1px solid var(--border-soft); margin-top: 13px; padding-top: 8px; }
+.yx-final .projects-heading > .wb-chevron { justify-self: end; margin-right: 3px; }
+.yx-final .project-list-reveal {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows .24s cubic-bezier(.2,.75,.25,1), opacity .18s ease;
+}
+.yx-final .project-list-reveal.is-open { grid-template-rows: 1fr; opacity: 1; }
+.yx-final .project-list-clip { min-height: 0; overflow: hidden; }
+.yx-final .project-list { padding: 4px 0 0 10px; }
+.yx-final .project-list uni-button { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 7px 8px; border: 1px solid transparent; border-radius: 7px; color: var(--muted); background: none; text-align: left; }
+.yx-final .project-list uni-button > span { overflow: hidden; text-overflow: ellipsis; }
+.yx-final .project-list uni-button::before { content: ""; flex: 0 0 6px; height: 6px; border-radius: 2px; background: var(--accent-line); transform: rotate(45deg); }
+.yx-final .project-list uni-button:hover, .yx-final .project-list uni-button[aria-current="true"] { background: var(--soft); color: var(--accent-strong); }
+.yx-final .project-list uni-button[aria-current="true"]::before { background: var(--accent); box-shadow: 0 0 7px var(--glow); }
+.yx-final .project-list p { padding: 4px 8px; }
+.yx-final .sidebar-foot { height: 62px; border-top: 1px solid var(--border-soft); gap: 10px; }
+.yx-final .sidebar-foot .account-text { display: grid; gap: 1px; white-space: nowrap; }
+.yx-final .sidebar-foot strong { font-size: 12px; font-weight: 650; }
+.yx-final .sidebar-wordmark, .yx-final .side-item > :not(.icon,.wb-chevron), .yx-final .sidebar-foot .account-text, .yx-final .side-nav h2 { transition: opacity .13s ease; }
+.yx-final .rail-collapsed .sidebar-wordmark, .yx-final .rail-collapsed .side-item > :not(.icon), .yx-final .rail-collapsed .sidebar-foot .account-text, .yx-final .rail-collapsed .side-nav h2 { opacity: 0; }
+.yx-final .rail-collapsed .side-item { grid-template-columns: minmax(0, 1fr); gap: 0; padding: 0; }
+.yx-final .rail-collapsed .side-item > :not(.icon) { position: absolute; pointer-events: none; }
+.yx-final .rail-collapsed .projects-heading .wb-chevron { visibility: hidden; }
+.yx-final .rail-collapsed #sidebar-review-count:not([hidden]) { top: 7px; right: 5px; width: 5px; height: 5px; padding: 0; opacity: 1; background: var(--accent); font-size: 0; }
+
+.yx-final .icon { display: block; width: 16px; height: 16px; position: relative; color: inherit; }
+.yx-final .icon::before, .yx-final .icon::after { position: absolute; content: ""; }
+.yx-final .icon-panel::before { inset: 1px 0; border: 1.5px solid; border-radius: 3px; }
+.yx-final .icon-panel::after { top: 2px; bottom: 2px; left: 5px; border-left: 1.5px solid; }
+.yx-final .icon-plus::before, .yx-final .icon-plus::after { left: 3px; right: 3px; top: 7px; border-top: 1.5px solid; border-radius: 1px; }
+.yx-final .icon-plus::after { transform: rotate(90deg); }
+.yx-final .icon-search::before { width: 11px; height: 11px; left: 1px; top: 1px; border: 1.5px solid; border-radius: 50%; }
+.yx-final .icon-search::after { top: 11px; left: 10px; width: 5px; border-top: 1.5px solid; transform: rotate(45deg); transform-origin: left; }
+.yx-final .icon-overview::before { inset: 1px; border: 1.4px solid; border-radius: 3px; }
+.yx-final .icon-overview::after { left: 4px; right: 4px; top: 5px; height: 5px; border-top: 1.4px solid; border-bottom: 1.4px solid; }
+.yx-final .icon-plan::before { height: 5px; width: 5px; left: 0; top: 1px; border: 1.4px solid; border-radius: 1px; box-shadow: 10px 9px 0 -1px var(--sidebar), 10px 9px 0 0 currentColor; }
+.yx-final .icon-plan::after { left: 2px; top: 6px; width: 8px; height: 7px; border-left: 1.4px solid; border-bottom: 1.4px solid; border-bottom-left-radius: 3px; }
+.yx-final .icon-review::before { inset: 0px 1px 0px 2px; border: 1.4px solid; border-radius: 2px; }
+.yx-final .icon-review::after { top: 5px; left: 5px; width: 6px; height: 4px; border-left: 1.4px solid; border-bottom: 1.4px solid; transform: rotate(-44deg); }
+.yx-final .icon-log::before { inset: 1px; border: 1.4px solid; border-radius: 50%; }
+.yx-final .icon-log::after { top: 4px; left: 7px; width: 4px; height: 5px; border-left: 1.4px solid; border-bottom: 1.4px solid; }
+.yx-final .icon-trash::before { inset: 5px 3px 1px; border: 1.4px solid; border-radius: 0 0 2px 2px; }
+.yx-final .icon-trash::after { left: 1px; right: 1px; top: 3px; border-top: 1.4px solid; }
+.yx-final .icon-project::before { inset: 4px 0 1px; border: 1.4px solid; border-radius: 2px; }
+.yx-final .icon-project::after { top: 2px; left: 2px; width: 6px; height: 3px; border-top: 1.4px solid; border-left: 1.4px solid; border-top-left-radius: 2px; }
+
+.yx-final .icon-personal::before { left: 5px; top: 1px; width: 6px; height: 6px; border: 1.4px solid; border-radius: 50%; }
+.yx-final .icon-personal::after { inset: 9px 2px 1px; border: 1.4px solid; border-radius: 8px 8px 3px 3px; }
+
+/* 左下角个人账户：悬停/聚焦弹出选项框（颜色跟随主题变量） */
+.yx-final .account { position: relative; }
+.yx-final .account-pop {
+  position: absolute;
+  left: 12px;
+  bottom: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 168px;
+  padding: 4px;
+  background: var(--paper);
+  border: 1px solid var(--accent-border);
+  border-radius: 9px;
+  box-shadow: 0 9px 25px var(--canvas-float-shadow);
+  z-index: 60;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(5px);
+  transition: opacity .15s ease, transform .18s ease, visibility 0s .18s;
+}
+@media (hover: hover) {
+  .yx-final .account:hover .account-pop { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
+}
+.yx-final .account:focus-within .account-pop { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
+.yx-final .account-pop .account-item {
+  margin: 0;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 560;
+  text-align: left;
+}
+.yx-final .account-pop .account-item:hover { background: var(--soft-hover); }
+
+.yx-final .sidebar-foot { width: 100%; min-width: 0; overflow: hidden; background: transparent; color: var(--ink); text-align: left; border: 0; border-top: 1px solid var(--border-soft); border-radius: 0; }
+.yx-final .account uni-button.sidebar-foot { padding: 0 12px; }
+.yx-final .sidebar-foot[aria-current="page"] { background: var(--soft); }
+.yx-final .sidebar-foot .account-text { min-width: 0; text-align: left; }
+.yx-final .sidebar-foot strong { overflow: hidden; text-overflow: ellipsis; }
+.yx-final .sidebar-foot .account-text > span { color: var(--muted); font-size: 11px; }
+.yx-final .rail-collapsed .sidebar-foot .account-text, .yx-final .rail-collapsed .sidebar-wordmark { visibility: hidden; }
+
+.yx-final .sidebar-foot:hover { background: var(--soft); }
+@media (max-width:760px) {
+  .yx-final .app-sidebar :is(.sidebar-wordmark,.side-item>span,kbd,h2,.account-text,.projects-heading .wb-chevron,.project-list-reveal,.rail-toggle) { display:none; }
+  .yx-final .app-sidebar .side-item { grid-template-columns: minmax(0,1fr); padding: 0; gap: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .yx-final :is(.project-list-reveal,.account-pop,.sidebar-wordmark,.side-item > :not(.icon),.account-text,.side-nav h2) { transition: none; }
+}

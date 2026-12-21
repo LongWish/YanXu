@@ -1,58 +1,106 @@
 <template>
-  <view class="graph">
+  <view ref="graph" class="graph-panel" :class="{ tracing, 'has-selected-edge': selectedEdge }">
     <view class="graph-heading">
-      <view><text class="graph-title">任务网络</text><text class="graph-tip">单击查看详情，双击打开任务。拖动端口连线，选中连线可断开。</text></view>
-      <view class="tools">
-        <button class="graph-button" :disabled="!tasks.length" @click="fit">适应画布</button>
-        <button class="graph-button strong" :disabled="!tasks.length" @click="organize">一键整理</button>
+      <view class="graph-title"><text class="network-title">工作网络</text><span>{{ tasks.length }} 项任务 · {{ diagram.edges.length }} 条依赖</span></view>
+      <view class="graph-tools">
+        <view class="tool-group">
+          <button id="trace" :aria-pressed="tracing" :disabled="!selectedId" @click="tracing = !tracing">追踪依赖</button>
+          <button :disabled="!tasks.length" @click="organize">整理布局</button>
+          <button id="toggle-details" aria-controls="workbench-task-pane" :aria-expanded="paneOpen" @click="$emit('toggle')">任务面板</button>
+        </view>
+        <button v-if="manager" id="new-task" class="primary" :disabled="!editable" @click="$emit('create')">＋ 新建任务</button>
       </view>
     </view>
-    <view ref="viewport" class="viewport">
-      <view class="scaled" :style="{ width: Math.ceil(diagram.width * zoom) + 'px', height: Math.ceil(diagram.height * zoom) + 'px' }">
+    <view class="graph-stage" :data-effect="effects[effect].id">
+      <view class="graph-art" aria-hidden="true">
+        <i class="graph-haze"></i><view class="graph-contours"><i></i><i></i><i></i></view>
+      </view>
+    <view id="graph-scroll" ref="viewport" @dblclick="onBlank" class="viewport" :class="{panning}" tabindex="0" aria-label="任务画布，拖动空白平移，拖动端口建立依赖">
+      <view class="scaled" :style="{ width: Math.ceil(diagram.width * zoom + 192) + 'px', height: Math.ceil(diagram.height * zoom + 144) + 'px' }">
         <view ref="board" class="board" :style="{ width: diagram.width + 'px', height: diagram.height + 'px', transform: 'scale(' + zoom + ')' }">
-          <button v-for="edge in diagram.edges" :key="edge.id" class="edge" :class="{pending: edge.pending, chosen: chosenEdge === edge.id}"
-            :style="edge.style" :aria-label="edge.label" @click="choose(edge)">
-            <view class="stroke" />
-          </button>
-          <view v-if="previewStyle" class="edge ghost" :style="previewStyle"><view class="stroke" /></view>
+          <svg id="edges" role="group" aria-label="依赖连线">
+            <g v-for="edge in diagram.edges" :key="edge.id" class="graph-edge edge" :class="{'edge-waiting':edge.pending, 'on-path':path.has(edge.fromId) && path.has(edge.target.taskId)}"
+              role="button" tabindex="0" :aria-pressed="chosenEdge === edge.id" :aria-label="edge.label" @click.stop="choose(edge)" @keydown.enter.prevent="choose(edge)" @keydown.space.prevent="choose(edge)">
+              <path class="edge-stroke" :d="edge.curve" />
+              <path class="edge-arrow" :d="edge.arrow" />
+              <path class="edge-hit" :d="edge.curve" pointer-events="stroke" />
+            </g>
+            <path id="edge-preview" :d="previewStyle" :data-validity="portTarget ? (connection.error ? 'invalid' : 'valid') : null" />
+          </svg>
           <view v-if="alignment.x !== null" class="alignment-guide vertical" :style="{ left: (alignment.x + nodeWidth / 2) + 'px' }" aria-hidden="true" />
           <view v-if="alignment.y !== null" class="alignment-guide horizontal" :style="{ top: (alignment.y + nodeHeight / 2) + 'px' }" aria-hidden="true" />
-          <view v-for="node in diagram.nodes" :key="node.task.taskId" class="node" :class="{active: selectedId === node.task.taskId || portSource === node.task.taskId, dragging: draggingId === node.task.taskId}"
+          <view v-for="node in diagram.nodes" :key="node.task.taskId" class="node" :class="[node.task.status, {'on-path':path.has(node.task.taskId), selected: selectedId === node.task.taskId || portSource === node.task.taskId, 'edge-endpoint': edgeEndpoints.includes(node.task.taskId), dragging: draggingId === node.task.taskId, located: locatedId === node.task.taskId}]"
             :style="{ left: node.x + 'px', top: node.y + 'px' }" :data-node="node.task.taskId">
-            <button v-if="editable && canReceive(node.task)" class="port inbound" :data-target="node.task.taskId" aria-label="接收前置任务" @click.stop="finishPort(node.task.taskId)" />
-            <button class="node-body" @click="select(node.task.taskId)" @dblclick="$emit('open', node.task.taskId)">
+            <button v-if="manager" class="port in inbound"
+              :class="{ locked: !canReceive(node.task), connecting: portTarget === node.task.taskId && !connection.error, 'invalid-target': portTarget === node.task.taskId && connection.error }"
+              :data-target="node.task.taskId" :disabled="!editable" :title="canReceive(node.task) ? '接收前置任务' : '任务已开工，前置关系已锁定'"
+              :aria-label="canReceive(node.task) ? '接收前置任务' : '任务已开工，前置关系已锁定'"
+              @pointerenter="hoverPort(node.task.taskId)" @pointerleave="hoverPort('')" @focus="hoverPort(node.task.taskId)" @blur="hoverPort('')" @click.stop="finishPort(node.task.taskId)" />
+            <span v-else-if="node.task.prerequisiteIds?.length" class="port in port-readonly" aria-hidden="true"></span>
+            <button class="node-body" @click="select(node.task.taskId)" @dblclick.stop="open(node.task.taskId)">
+              <view class="node-top">
+                <text class="tag" :class="node.task.status" :data-state="node.task.status">{{ statusLabels[node.task.status] || node.task.status }}</text>
+                <text class="node-date">{{ node.task.overdue ? '逾期 · ' : '' }}{{ shortDate(node.task.dueAt) }}</text>
+              </view>
               <text class="node-title">{{ node.task.title }}</text>
-              <text class="node-meta">{{ names[node.task.assigneeUid] || '待分配' }}</text>
-              <text class="state" :data-state="node.task.status">{{ statusLabels[node.task.status] || node.task.status }}</text>
+              <view class="person">
+                <member-avatar v-if="node.task.assigneeUid" :src="avatars[node.task.assigneeUid]" :name="names[node.task.assigneeUid]" :size="17" tone="workbench" />
+                <text class="node-meta">{{ names[node.task.assigneeUid] || '待分配' }}</text>
+              </view>
             </button>
-            <button v-if="editable" class="port outbound" :aria-label="'从 ' + node.task.title + ' 添加依赖'" @click.stop="selectPort(node.task.taskId)" />
+            <button v-if="editable" class="port out outbound" :aria-label="'从 ' + node.task.title + ' 添加依赖'" @click.stop="selectPort(node.task.taskId)" />
           </view>
           <text v-if="!tasks.length" class="empty">新建任务后，节点会出现在画布上。</text>
         </view>
       </view>
     </view>
+      <view class="canvas-dock" role="group" aria-label="画布工具">
+        <component :is="'button'" type="button" id="fit" class="wb-control is-quiet" @click="toggleFit">{{ canResetFit ? '还原 100%' : '适应画布' }}</component>
+        <view class="zoom-tools" role="group" aria-label="画布缩放">
+          <component :is="'button'" type="button" class="wb-control is-quiet zoom-step" aria-label="缩小画布" :disabled="zoom <= .35" @click="setZoom(zoom - .1)">−</component>
+          <component :is="'button'" type="button" class="wb-control is-quiet zoom-value" :aria-label="'当前缩放 ' + zoomPercent + '%，恢复 100%'" @click="setZoom(1)">{{ zoomPercent }}%</component>
+          <component :is="'button'" type="button" class="wb-control is-quiet zoom-step" aria-label="放大画布" :disabled="zoom >= 2" @click="setZoom(zoom + .1)">+</component>
+        </view>
+        <component :is="'button'" type="button" class="wb-control is-quiet canvas-effect" :aria-label="'画布浮层：' + effects[effect].name + '，切换到' + effects[nextEffect].name"
+          :title="'切换到' + effects[nextEffect].name" @click="cycleEffect">浮层 · {{ effects[effect].name }}</component>
+      </view>
+      <button class="minimap" type="button" aria-label="在小地图定位画布" @click="minimapNavigate">
+        <b v-for="node in diagram.nodes" :key="node.task.taskId" :class="{current:node.task.taskId === selectedId}" :style="mapRect(96+node.x*zoom,72+node.y*zoom,nodeWidth*zoom,nodeHeight*zoom)"></b>
+        <i :style="mapRect(frame.x,frame.y,frame.width,frame.height)"></i>
+      </button>
+      <view v-if="notice || graphNotice || portSource && connection.error" id="graph-notice" class="error" role="status">
+        {{ portSource && connection.error || graphNotice || notice }}
+      </view>
+      <view v-if="selectedEdge || portSource" class="edge-selection">
+        <span>{{ selectedEdge?.label || connection.warning || (portTarget && !connection.error ? '松手或点击端口即可连接' : '请选择后续任务的左侧端口') }}</span>
+        <button v-if="selectedEdge && editable && canReceive(selectedEdge.target)" class="danger" @click="remove">断开连线</button>
+      </view>
+    </view>
     <view class="graph-footer">
-      <text>前置 → 后续</text>
-      <text v-if="portSource">请选择后续任务的左侧端口</text>
-      <template v-if="selectedEdge">
-        <text>{{ selectedEdge.label }}</text>
-        <button v-if="editable && canReceive(selectedEdge.target)" class="graph-button" @click="remove">断开连线</button>
-      </template>
+      <view class="graph-legend"><span><i></i> 前置 → 后续</span><span><i class="waiting-line"></i> 前置未通过</span></view>
+      <view class="layout-actions">
+        <button class="wb-control is-quiet" :disabled="!undoStack.length" @click="undoLayout">撤销</button>
+        <button class="wb-control is-quiet" :disabled="!redoStack.length" @click="redoLayout">重做</button>
+        <button class="wb-control is-quiet" :aria-pressed="snapEnabled" @click="snapEnabled = !snapEnabled">{{ snapEnabled ? '吸附已开启' : '吸附已关闭' }}</button>
+        <span aria-live="polite">{{ saveLabel }}</span>
+      </view>
     </view>
   </view>
 </template>
 
 <script>
-import { orderTaskLayers, taskLayers } from '@/services/task-network.mjs'
-import { statusLabels } from '@/services/project.js'
+import { exampleLayout } from '@/services/example-projects.mjs'
+import { acceptsDependencies, arrangeTaskPositions, checkDependency, orderTaskLayers, taskLayers } from '@/services/task-network.mjs'
+import { statusLabels, formatTime } from '@/services/project.js'
+import MemberAvatar from '@/components/member-avatar/member-avatar.vue'
 
-const nodeWidth = 148
-const nodeHeight = 86
-const columnGap = 78
-const rowGap = 35
+const nodeWidth = 204
+const nodeHeight = 102
+const columnGap = 92
+const rowGap = 44
 const inset = 28
 const snapDistance = 10
-const nodeSpacing = 18
+const nodeSpacing = 20
 const minimumPosition = 18
 const layoutStoragePrefix = 'yanxu:task-layout:v1:'
 
@@ -107,38 +155,65 @@ function arrangeAround(id, position, neighbors) {
     }
   }
   for (const node of displaced) {
-    const slot = positionBeside(node, occupied)
+    const slot = positionBeside(node, occupied) || { x: node.x, y: Math.max(...occupied.map(item => item.y)) + nodeHeight + nodeSpacing }
     occupied.push(slot)
     positions[node.task.taskId] = slot
   }
   return positions
 }
 
-function line(x, y, endX, endY) {
-  return {
-    left: x + 'px', top: y + 'px',
-    width: Math.hypot(endX - x, endY - y) + 'px',
-    transform: 'rotate(' + Math.atan2(endY - y, endX - x) + 'rad)'
-  }
+function curve(x,y,toX,toY) {
+  const bend = Math.max(29, Math.abs(toX-x)*.48)
+  return `M ${x} ${y} C ${x+bend} ${y} ${toX-bend} ${toY} ${toX-5} ${toY}`
 }
 
 export default {
+  components: { MemberAvatar },
   props: {
     tasks: { type: Array, required: true },
     names: { type: Object, required: true },
+    avatars: { type: Object, default: () => ({}) },
     layoutKey: { type: String, default: '' },
     selectedId: { type: String, default: '' },
+    manager: Boolean, paneOpen: Boolean,
+    notice: { type: String, default: '' },
     editable: { type: Boolean, default: false }
   },
-  emits: ['select', 'open', 'connect', 'disconnect'],
+  emits: ['toggle','create','select', 'open', 'connect', 'disconnect'],
   data() {
     return {
       statusLabels, nodeWidth, nodeHeight, positions: {}, alignment: { x: null, y: null },
-      zoom: 1, chosenEdge: '', portSource: '', pointer: null, stopDrag: null, suppressClick: false,
-      draggingId: '', layoutTarget: null, layoutFrame: 0
+      tracing:false, frame:{x:0,y:0,width:0,height:0},
+      effect: 0, graphNotice: '', portTarget: '', effects:[{id:'motion',name:'动态'},{id:'still',name:'静态'},{id:'off',name:'关闭'}],
+      zoom: 1, fitActive: false, chosenEdge: '', portSource: '', pointer: null, stopDrag: null, suppressClick: false,
+      draggingId: '', layoutTarget: null, layoutFrame: 0, undoStack: [], redoStack: [],
+      locatedId: '', snapEnabled: true, panning: false, saveStatus: 'auto'
     }
   },
   computed: {
+    path() {
+      const ids = new Set([this.selectedId])
+      if (!this.tracing) return ids
+      for (const reverse of [false,true]) {
+        const adjacent = new Map()
+        for (const edge of this.diagram.edges) {
+          const [a,b] = reverse ? [edge.target.taskId,edge.fromId] : [edge.fromId,edge.target.taskId]
+          if (!adjacent.has(a)) adjacent.set(a, [])
+          adjacent.get(a).push(b)
+        }
+        const queue = [this.selectedId]
+        for (const id of queue) {
+          for (const next of adjacent.get(id) || []) {
+            if (!ids.has(next)) { ids.add(next); queue.push(next) }
+          }
+        }
+      }
+      return ids
+    },
+    saveLabel() {
+      if (this.draggingId) return '正在调整布局'
+      return { example: '示例布局', auto: '自动布局', saved: '布局已保存在此浏览器', error: '布局未保存' }[this.saveStatus]
+    },
     columns() {
       const { layers, unresolved } = taskLayers(this.tasks)
       const ordered = orderTaskLayers(this.tasks, layers)
@@ -154,7 +229,7 @@ export default {
         let position = this.positions[id]
         if (!position) {
           position = { x: inset + index * (nodeWidth + columnGap), y: inset + ((maxRows - column.length) / 2 + row) * stride }
-          if (occupied.some(other => overlaps(position, other))) position = positionBeside(position, occupied)
+          if (occupied.some(other => overlaps(position, other))) position = positionBeside(position, occupied) || { x: position.x, y: Math.max(...occupied.map(item => item.y)) + nodeHeight + nodeSpacing }
           occupied.push(position)
         }
         return { task: byId.get(id), ...position }
@@ -166,7 +241,8 @@ export default {
         return [{
           id: JSON.stringify([fromId, to.task.taskId]), fromId, target: to.task,
           label: from.task.title + ' → ' + to.task.title, pending: from.task.status !== 'approved',
-          style: line(from.x + nodeWidth, from.y + nodeHeight / 2, to.x, to.y + nodeHeight / 2)
+          arrow: 'M ' + (to.x-4) + ' ' + (to.y+nodeHeight/2) + ' l -8 -4 v 8 Z',
+          curve: curve(from.x + nodeWidth, from.y + nodeHeight / 2, to.x, to.y + nodeHeight / 2)
         }]
       }))
       return {
@@ -176,66 +252,234 @@ export default {
       }
     },
     selectedEdge() { return this.diagram.edges.find(edge => edge.id === this.chosenEdge) },
-    previewStyle() { return this.pointer && line(...this.pointer) }
+    edgeEndpoints() {
+      return this.selectedEdge ? [this.selectedEdge.fromId, this.selectedEdge.target.taskId] : []
+    },
+    connection() {
+      return this.portSource && this.portTarget ? checkDependency(this.tasks, this.portSource, this.portTarget) : {}
+    },
+    zoomPercent() { return Math.round(this.zoom * 100) },
+    canResetFit() { return this.fitActive && this.zoomPercent < 100 },
+    nextEffect() { return (this.effect + 1) % this.effects.length },
+    previewStyle() { return this.pointer && curve(...this.pointer) }
   },
   mounted() {
-    // #ifdef H5
     this.restoreLayout()
+    const effect = uni.getStorageSync('yx-canvas-effect')
+    if ([0, 1, 2].includes(effect)) this.effect = effect
+    // #ifdef H5
+    else if (matchMedia('(prefers-reduced-motion: reduce)').matches) this.effect = 1
+    const viewport = this.element('viewport')
+    if (typeof ResizeObserver !== 'undefined') {
+      this.observer = new ResizeObserver(() => {
+        this.measure()
+        if (this.fitActive) this.fit()
+      })
+      this.observer.observe(viewport)
+    }
+    this.measure()
+    viewport.addEventListener('scroll', this.measure)
+    viewport.addEventListener('wheel', this.wheel, {passive:false})
+    this.$nextTick(this.fit)
     // Read the native event so uni-app's event wrapper doesn't hide the pointer fields.
-    const board = this.$refs.board?.$el || this.$refs.board
-    board?.addEventListener('pointerdown', this.beginDrag)
+    this.element('viewport')?.addEventListener('pointerdown', this.beginDrag)
+    this.element('graph')?.addEventListener('keydown', this.onCanvasKey)
     // #endif
   },
   beforeUnmount() {
     // #ifdef H5
-    const board = this.$refs.board?.$el || this.$refs.board
-    board?.removeEventListener('pointerdown', this.beginDrag)
+    this.observer?.disconnect()
+    this.element('viewport')?.removeEventListener('scroll', this.measure)
+    this.element('viewport')?.removeEventListener('wheel', this.wheel)
+    this.element('viewport')?.removeEventListener('pointerdown', this.beginDrag)
+    this.element('graph')?.removeEventListener('keydown', this.onCanvasKey)
     this.stopDrag?.()
     cancelAnimationFrame(this.layoutFrame)
     // #endif
   },
   methods: {
-    canReceive(task) {
-      return ['draft', 'ready', 'waiting', 'scheduled', 'pending_review', 'recheck', 'approved'].includes(task.status)
+    onBlank(event) {
+      if (this.editable && !this.suppressClick && !event.target.closest('.edge,.node')) this.$emit('create')
     },
+    trace(task) { this.tracing = true; this.locate(task) },
+    measure() {
+      const v = this.element('viewport')
+      if (v) this.frame = {x:v.scrollLeft, y:v.scrollTop, width:v.clientWidth, height:v.clientHeight}
+    },
+    mapRect(x,y,w,h) {
+      const unitX = 100 / Math.max(this.frame.width, this.diagram.width*this.zoom+192)
+      const unitY = 100 / Math.max(this.frame.height, this.diagram.height*this.zoom+144)
+      return {left:x*unitX+'%', top:y*unitY+'%', width:w*unitX+'%', height:h*unitY+'%'}
+    },
+    wheel(event) {
+      if (!event.ctrlKey && !event.metaKey) return
+      event.preventDefault()
+      const v = this.element('viewport')
+      const rect = v.getBoundingClientRect()
+      this.setZoom(this.zoom*Math.exp(-event.deltaY*.004), event.clientX-rect.left, event.clientY-rect.top)
+    },
+    shortDate(timestamp) { return Number.isFinite(timestamp) ? formatTime(timestamp).slice(5,10).replace('-', '/') : '未设截止' },
+    canReceive: acceptsDependencies,
     select(id) {
       if (this.suppressClick) return
+      this.clearConnection()
       this.chosenEdge = ''
       this.$emit('select', id)
     },
-    choose(edge) { this.chosenEdge = edge.id; this.portSource = ''; this.$emit('select', edge.target.taskId) },
+    open(id) {
+      if (!this.suppressClick && !this.draggingId) this.$emit('open', id)
+    },
+    choose(edge) {
+      this.clearConnection()
+      this.chosenEdge = edge.id
+      this.$emit('select', edge.target.taskId)
+    },
     remove() {
       const edge = this.selectedEdge
-      if (!edge) return
+      if (!edge || !this.editable) return
+      this.graphNotice = ''
       this.$emit('disconnect', edge.fromId, edge.target.taskId)
-      this.chosenEdge = ''
+    },
+    cycleEffect() {
+      this.effect = this.nextEffect
+      uni.setStorageSync('yx-canvas-effect', this.effect)
+    },
+    minimapNavigate(event) {
+      const viewport = this.element('viewport')
+      const board = this.element('board')
+      const { currentTarget } = event
+      if (!viewport || !board || !currentTarget?.getBoundingClientRect) return
+      const rect = currentTarget.getBoundingClientRect()
+      const x = event.detail ? (event.clientX - rect.left) / rect.width : 0.5
+      const y = event.detail ? (event.clientY - rect.top) / rect.height : 0.5
+      this.centerView((x * viewport.scrollWidth - board.offsetLeft) / this.zoom,
+        (y * viewport.scrollHeight - board.offsetTop) / this.zoom)
+    },
+    element(name) { return this.$refs[name]?.$el || this.$refs[name] },
+    locate(task) {
+      if (!task) return
+      this.select(task.taskId)
+      this.locatedId = task.taskId
+      this.$nextTick(() => {
+        const node = this.diagram.nodes.find(item => item.task.taskId === task.taskId)
+        if (node) this.centerView(node.x + nodeWidth / 2, node.y + nodeHeight / 2)
+      })
+    },
+    centerView(x, y, smooth = true) {
+      // #ifdef H5
+      const viewport = this.element('viewport')
+      const board = this.element('board')
+      if (!viewport || !board) return
+      const motion = smooth && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      viewport.scrollTo({
+        left: board.offsetLeft + x * this.zoom - viewport.clientWidth / 2,
+        top: board.offsetTop + y * this.zoom - viewport.clientHeight / 2,
+        behavior: motion ? 'smooth' : 'instant'
+      })
+      // #endif
+    },
+    setZoom(value, anchorX, anchorY) {
+      const viewport = this.element('viewport')
+      const board = this.element('board')
+      if (this.stopDrag) return
+      this.fitActive = false
+      const zoom = Math.max(0.35, Math.min(2, Math.round(value * 100) / 100))
+      if (!viewport?.scrollTo || !board) { this.zoom = zoom; return }
+      anchorX ??= viewport.clientWidth / 2
+      anchorY ??= viewport.clientHeight / 2
+      const x = (viewport.scrollLeft + anchorX - board.offsetLeft) / this.zoom
+      const y = (viewport.scrollTop + anchorY - board.offsetTop) / this.zoom
+      this.zoom = zoom
+      this.$nextTick(() => viewport.scrollTo(board.offsetLeft+x*this.zoom-anchorX, board.offsetTop+y*this.zoom-anchorY))
+    },
+    toggleFit() {
+      if (this.canResetFit) this.setZoom(1)
+      else this.fit()
     },
     fit() {
-      const width = this.$refs.viewport?.$el?.clientWidth || this.$refs.viewport?.clientWidth || 520
-      this.zoom = this.zoom < 1 ? 1 : Math.max(.35, Math.min(1, (width - 10) / this.diagram.width))
+      const viewport = this.element('viewport')
+      if (this.stopDrag) return
+      if (!viewport?.clientWidth) return
+      this.fitActive = true
+      this.zoom = Math.max(0.35, Math.min(1, (viewport.clientWidth - 48) / this.diagram.width, (viewport.clientHeight - 76) / this.diagram.height))
+      this.$nextTick(() => this.centerView(this.diagram.width / 2, this.diagram.height / 2, false))
     },
     organize() {
+      if (this.stopDrag || !this.tasks.length) return
       // #ifdef H5
-      this.stopDrag?.()
       this.finishLayout()
-      this.storeLayout(null)
       // #endif
-      this.positions = {}
-      this.zoom = 1
-      this.chosenEdge = ''
-      this.portSource = ''
+      try {
+        const positions = arrangeTaskPositions(this.tasks, {
+          width: nodeWidth, height: nodeHeight, columnStep: nodeWidth + columnGap, rowStep: nodeHeight + rowGap, margin: inset
+        })
+        this.rememberLayout(this.positions)
+        this.positions = Object.fromEntries(this.diagram.nodes.map(({ task, x, y }) => [task.taskId, { x, y }]))
+        this.storeLayout(positions)
+        this.clearConnection()
+        // #ifdef H5
+        this.animateLayout(positions, null, () => this.fit())
+        // #endif
+        // #ifndef H5
+        this.positions = positions
+        // #endif
+      } catch (error) { this.graphNotice = error.message }
     },
-    selectPort(id) { if (!this.suppressClick) { this.portSource = id; this.chosenEdge = '' } },
+    undoLayout() {
+      if (this.stopDrag || !this.undoStack.length) return
+      this.finishLayout?.()
+      this.redoStack.push(this.positions)
+      this.positions = this.undoStack.pop()
+      this.storeLayout(Object.keys(this.positions).length ? this.positions : null)
+    },
+    redoLayout() {
+      if (this.stopDrag || !this.redoStack.length) return
+      this.finishLayout?.()
+      this.undoStack.push(this.positions)
+      this.positions = this.redoStack.pop()
+      this.storeLayout(Object.keys(this.positions).length ? this.positions : null)
+    },
+    clearConnection() {
+      this.portSource = ''
+      this.portTarget = ''
+      this.pointer = null
+      this.graphNotice = ''
+    },
+    selectPort(id) {
+      if (this.suppressClick || !this.editable) return
+      this.clearConnection()
+      this.portSource = id
+      this.chosenEdge = ''
+    },
+    hoverPort(id) {
+      if (this.portSource && !this.stopDrag) this.portTarget = id
+    },
     finishPort(to) {
       if (this.suppressClick) return
-      if (this.portSource) this.$emit('connect', this.portSource, to)
-      this.portSource = ''
+      if (!this.portSource && this.tasks.some(task => task.taskId === to && !this.canReceive(task))) {
+        this.graphNotice = '任务已开工，已保存的前置关系仍可查看。'
+        return
+      }
+      this.submitConnection(this.portSource, to)
     },
-    // #ifdef H5
+    submitConnection(from, to) {
+      if (!this.editable || !from || !to) return
+      const { error } = checkDependency(this.tasks, from, to)
+      if (error) { this.graphNotice = error; return }
+      this.clearConnection()
+      this.$emit('connect', from, to)
+    },
     restoreLayout() {
       if (!this.layoutKey) return
       try {
-        const positions = JSON.parse(localStorage.getItem(layoutStoragePrefix + this.layoutKey))
+        const key = layoutStoragePrefix + this.layoutKey
+        const saved = typeof localStorage === 'undefined' ? uni.getStorageSync(key) : localStorage.getItem(key)
+        if (!saved) {
+          this.positions = exampleLayout(this.tasks)
+          if (Object.keys(this.positions).length) this.saveStatus = 'example'
+          return
+        }
+        const positions = JSON.parse(saved)
         if (!positions || typeof positions !== 'object') return
         this.positions = Object.fromEntries(this.tasks.flatMap(({ taskId }) => {
           const point = positions[taskId]
@@ -243,19 +487,67 @@ export default {
             ? [[taskId, { x: point.x, y: point.y }]]
             : []
         }))
+        if (Object.keys(this.positions).length) this.saveStatus = 'saved'
       } catch (_) {
-        // A blocked or invalid storage entry falls back to automatic placement.
+        this.saveStatus = 'error'
       }
     },
     storeLayout(positions) {
-      if (!this.layoutKey) return
+      if (!this.layoutKey) { this.saveStatus = 'error'; return }
       try {
         const key = layoutStoragePrefix + this.layoutKey
-        if (positions) localStorage.setItem(key, JSON.stringify(positions))
-        else localStorage.removeItem(key)
+        // An empty saved layout keeps automatic positioning for tasks with demo coordinates.
+        const value = positions ? JSON.stringify(positions) : Object.keys(exampleLayout(this.tasks)).length ? '{}' : ''
+        if (typeof localStorage !== 'undefined') {
+          if (value) localStorage.setItem(key, value)
+          else localStorage.removeItem(key)
+        } else if (value) uni.setStorageSync(key, value)
+        else uni.removeStorageSync(key)
+        this.saveStatus = positions ? 'saved' : 'auto'
       } catch (_) {
-        uni.showToast({ title: '浏览器无法保存布局', icon: 'none' })
+        this.saveStatus = 'error'
       }
+    },
+    rememberLayout(positions) {
+      this.undoStack = [...this.undoStack.slice(-29), positions]
+      this.redoStack = []
+    },
+    // #ifdef H5
+    onCanvasKey(event) {
+      if (event.target.closest('input,textarea,[contenteditable]')) return
+      if (event.key === 'Escape') { this.clearConnection(); this.chosenEdge = ''; return }
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.key.toLowerCase() !== 'z') return
+      event.preventDefault()
+      if (event.shiftKey) this.redoLayout()
+      else this.undoLayout()
+    },
+    beginPan(event) {
+      const viewport = event.currentTarget
+      this.clearConnection()
+      this.chosenEdge = ''
+      viewport.focus({ preventScroll: true })
+      const { clientX, clientY, pointerId } = event
+      const { scrollLeft, scrollTop } = viewport
+      const move = next => {
+        if (next.pointerId !== pointerId) return
+        this.panning = true
+        viewport.scrollLeft = scrollLeft - (next.clientX - clientX)
+        viewport.scrollTop = scrollTop - (next.clientY - clientY)
+      }
+      const stop = next => {
+        if (next?.pointerId != null && next.pointerId !== pointerId) return
+        window.removeEventListener('pointermove', move)
+        window.removeEventListener('pointerup', stop)
+        window.removeEventListener('pointercancel', stop)
+        window.removeEventListener('blur', stop)
+        this.panning = false
+        this.stopDrag = null
+      }
+      this.stopDrag = stop
+      window.addEventListener('pointermove', move)
+      window.addEventListener('pointerup', stop)
+      window.addEventListener('pointercancel', stop)
+      window.addEventListener('blur', stop)
     },
     finishLayout() {
       cancelAnimationFrame(this.layoutFrame)
@@ -263,11 +555,12 @@ export default {
       if (this.layoutTarget) this.positions = this.layoutTarget
       this.layoutTarget = null
     },
-    animateLayout(target, draggedId) {
+    animateLayout(target, draggedId, done) {
       this.layoutTarget = target
-      this.positions[draggedId] = target[draggedId]
+      if (draggedId) this.positions[draggedId] = target[draggedId]
       if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
         this.finishLayout()
+        if (done) this.$nextTick(done)
         return
       }
       if (this.layoutFrame) return
@@ -291,21 +584,41 @@ export default {
         }
         this.positions = next
         this.layoutFrame = pending ? requestAnimationFrame(frame) : 0
-        if (!pending) this.layoutTarget = null
+        if (!pending) {
+          this.layoutTarget = null
+          if (done) this.$nextTick(done)
+        }
       }
       this.layoutFrame = requestAnimationFrame(frame)
     },
     beginDrag(event) {
       if (event.button !== 0 || !event.isPrimary || this.stopDrag) return
       const handle = event.target.closest('.node-body, .outbound')
-      if (!handle) return
-      const board = event.currentTarget
+      if (!handle) {
+        if (!event.target.closest('button,uni-button,.node,.edge') && event.pointerType === 'mouse') this.beginPan(event)
+        return
+      }
+      const board = this.element('board')
       const id = handle.closest('[data-node]').dataset.node
       this.finishLayout()
+      const priorPositions = { ...this.positions }
       const { nodes } = this.diagram
       const node = nodes.find(item => item.task.taskId === id)
       if (!node) return
       const fromPort = handle.classList.contains('outbound')
+      const targetPort = (clientX, clientY) => {
+        const rect = board.getBoundingClientRect()
+        const x = (clientX - rect.left) / this.zoom
+        const y = (clientY - rect.top) / this.zoom
+        const radius = 17 / this.zoom
+        let closest = null
+        let minimum = radius
+        for (const candidate of nodes) {
+          const distance = Math.hypot(candidate.x - x, candidate.y + nodeHeight / 2 - y)
+          if (distance <= minimum) { closest = candidate; minimum = distance }
+        }
+        return { x, y, closest }
+      }
       const neighbors = fromPort ? [] : nodes.filter(item => item !== node)
       const { clientX, clientY, pointerId } = event
       const zoom = this.zoom
@@ -317,10 +630,11 @@ export default {
         if (!moved && Math.hypot(dx, dy) < 4) return
         moved = true
         if (fromPort) {
-          this.selectPort(id)
-          const x = node.x + nodeWidth
-          const y = node.y + nodeHeight / 2
-          this.pointer = [x, y, x + dx / zoom, y + dy / zoom]
+          if (this.portSource !== id) this.selectPort(id)
+          const { x, y, closest } = targetPort(next.clientX, next.clientY)
+          this.portTarget = closest?.task.taskId || ''
+          this.pointer = [node.x + nodeWidth, node.y + nodeHeight / 2, closest?.x ?? x,
+            closest ? closest.y + nodeHeight / 2 : y]
         } else {
           if (!this.draggingId) {
             this.draggingId = id
@@ -328,8 +642,8 @@ export default {
           }
           const x = Math.max(minimumPosition, node.x + dx / zoom)
           const y = Math.max(minimumPosition, node.y + dy / zoom)
-          const alignX = closestAlignment(neighbors, 'x', x, snapDistance / zoom)
-          const alignY = closestAlignment(neighbors, 'y', y, snapDistance / zoom)
+          const alignX = this.snapEnabled && !next.altKey ? closestAlignment(neighbors, 'x', x, snapDistance / zoom) : null
+          const alignY = this.snapEnabled && !next.altKey ? closestAlignment(neighbors, 'y', y, snapDistance / zoom) : null
           this.alignment = { x: alignX, y: alignY }
           this.animateLayout(arrangeAround(id, { x: alignX ?? x, y: alignY ?? y }, neighbors), id)
         }
@@ -338,35 +652,40 @@ export default {
         window.removeEventListener('pointermove', pointerMove)
         window.removeEventListener('pointerup', pointerUp)
         window.removeEventListener('pointercancel', pointerCancel)
-        window.removeEventListener('blur', stop)
-        if (fromPort && moved) this.portSource = ''
+        window.removeEventListener('blur', cancel)
+        if (fromPort && moved) this.clearConnection()
         this.pointer = null
         this.alignment = { x: null, y: null }
         this.draggingId = ''
         this.stopDrag = null
       }
-      const pointerCancel = next => { if (next.pointerId === pointerId) stop() }
+      const cancel = () => {
+        stop()
+        if (!fromPort && moved) {
+          this.finishLayout()
+          this.positions = priorPositions
+        }
+      }
+      const pointerCancel = next => { if (next.pointerId === pointerId) cancel() }
       const pointerUp = next => {
         if (next.pointerId !== pointerId) return
+        const target = fromPort && moved ? targetPort(next.clientX, next.clientY).closest : null
         stop()
         if (!moved) return
         this.suppressClick = true
         setTimeout(() => { this.suppressClick = false }, 0)
         if (!fromPort) {
+          this.rememberLayout(priorPositions)
           this.storeLayout(this.layoutTarget || this.positions)
           return
         }
-        const element = document.elementFromPoint(next.clientX, next.clientY)
-        const target = element?.closest('[data-node]')
-        if (!board.contains(target)) return
-        const to = target.dataset.node
-        if (to !== id && this.tasks.some(task => task.taskId === to && this.canReceive(task))) this.$emit('connect', id, to)
+        if (target) this.submitConnection(id, target.task.taskId)
       }
-      this.stopDrag = stop
+      this.stopDrag = cancel
       window.addEventListener('pointermove', pointerMove)
       window.addEventListener('pointerup', pointerUp)
       window.addEventListener('pointercancel', pointerCancel)
-      window.addEventListener('blur', stop)
+      window.addEventListener('blur', cancel)
     },
     // #endif
   }
@@ -374,41 +693,48 @@ export default {
 </script>
 
 <style scoped>
-.graph{min-width:0;display:flex;flex-direction:column;border-inline:1px solid #dce5dd}
-.graph-heading,.graph-footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:9px;padding:12px 14px}
-.graph-heading{border-bottom:1px solid #dce5dd}
-.graph-title{display:block;font-size:15px;font-weight:740}
-.graph-tip,.graph-footer,.node-meta{font-size:11px;color:#536862}
-.graph-tip{display:block;margin-top:3px}
-.graph-footer{border-top:1px solid #dce5dd}
-.tools{display:flex;gap:5px;flex-wrap:wrap}
-.graph-button{margin:0;padding:3px 9px;font-size:12px;line-height:26px;border:1px solid #dce5dd;border-radius:7px;color:#185c49;background:white}
-.graph-button.strong{background:#185c49;color:white}
-.graph-button::after,.node-body::after,.port::after,.edge::after{border:0}
-.viewport{flex:1;overflow:auto;min-height:435px;max-height:65vh;background:#f2f6f0 radial-gradient(#b9c9be 1px,transparent 1px) 0 0/17px 17px}
-.scaled{position:relative;min-width:100%}
-.board{position:absolute;transform-origin:top left}
+
+.layout-actions{display:flex;gap:5px;align-items:center}
+.layout-actions .wb-control{min-height:26px;padding:3px 7px;font-size:12px}
+
+.graph-stage { container: graph-stage / inline-size; }
+.canvas-dock {
+  position: absolute;
+  left: 12px;
+  bottom: 13px;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 24px);
+  padding: 4px;
+  border: 1px solid var(--accent-border);
+  border-radius: 9px;
+  background: var(--paper);
+  box-shadow: 0 4px 14px var(--canvas-float-shadow);
+}
+.canvas-dock .wb-control { padding: 3px 6px; font-size: 12px; white-space: nowrap; }
+.canvas-dock .wb-control[disabled] { background: transparent; border-color: transparent; color: var(--muted); opacity: .48; cursor: not-allowed; }
+.canvas-dock #fit { min-width: 77px; color: var(--ink); }
+.canvas-dock .canvas-effect { min-width: 77px; }
+.zoom-tools { display: flex; align-items: center; padding-inline: 3px; border-inline: 1px solid var(--line); }
+.zoom-tools .zoom-step { width: 26px; padding-inline: 0; font-size: 15px; }
+.zoom-tools .zoom-value { min-width: 44px; padding-inline: 2px; font-variant-numeric: tabular-nums; }
+@container graph-stage (max-width: 430px) { .minimap { display: none; } }
+
+.viewport{user-select:none}
+.node-body,.port{touch-action:none}
+.node-body{cursor:grab}
+.graph-stage uni-button.minimap{padding:0;margin:0}
+.scaled{position:relative;min-width:100%;min-height:100%}
+.board{position:absolute;left:96px;top:72px;transform-origin:top left}
 .alignment-guide{position:absolute;z-index:1;pointer-events:none}
-.alignment-guide.vertical{top:0;bottom:0;border-left:1px dashed #348164}
-.alignment-guide.horizontal{left:0;right:0;border-top:1px dashed #348164}
-.node{position:absolute;width:148px;height:86px;background:white;border:1px solid #c8dacd;border-radius:12px;box-shadow:0 4px 12px #21483b12}
-.node.active{border-color:#1f795c;box-shadow:0 0 0 2px #b7deca}
-.node.dragging{z-index:3;box-shadow:0 12px 28px #21483b33}
+.alignment-guide.vertical{top:0;bottom:0;border-left:1px dashed var(--accent)}
+.alignment-guide.horizontal{left:0;right:0;border-top:1px dashed var(--accent)}
+
+.node.located{outline:2px dashed var(--accent-line);outline-offset:5px}
+.node.dragging{z-index:5}
 .node.dragging .node-body{cursor:grabbing}
-.node-body{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:3px;width:100%;height:100%;margin:0;padding:8px 10px;background:transparent;line-height:1.35;text-align:left;cursor:grab;touch-action:none;user-select:none}
-.node-title{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:750}
-.state{font-size:10px;border-radius:4px;padding:2px 6px;background:#edf0ee;color:#435953}
-.state[data-state="approved"],.state[data-state="ready"]{background:#ddf0e3;color:#1b6349}
-.state[data-state="waiting"],.state[data-state="pending_review"],.state[data-state="recheck"],.state[data-state="scheduled"]{background:#f9eddb;color:#81430b}
-.state[data-state="in_progress"]{background:#e4effa;color:#285581}
-.port{position:absolute;top:35px;width:16px;height:16px;margin:0;padding:0;border-radius:50%;z-index:2;border:2px solid white;background:#348164;touch-action:none}
-.port.outbound{right:-8px;cursor:crosshair}.port.inbound{left:-8px;background:white;border:3px solid #348164}
-.port:hover,.port:focus-visible{outline:3px solid #b7deca}
-.edge{position:absolute;z-index:0;transform-origin:0 50%;height:14px;margin:-7px 0 0;padding:0;background:transparent;border:0;color:#588b73;border-radius:0}
-.edge.pending{color:#a87840}.edge.chosen,.edge:hover{color:#155e49}
-.stroke{position:absolute;left:0;right:0;top:6px;border-top:2px solid currentColor}
-.pending .stroke{border-top-style:dashed}.chosen .stroke{border-top-width:3px}
-.stroke::after{content:'';position:absolute;right:0;top:-5px;border-left:7px solid currentColor;border-top:4px solid transparent;border-bottom:4px solid transparent}
-.ghost{pointer-events:none}
-.empty{display:block;padding:24px;font-size:13px;color:#536862}
+.tracing .node:not(.on-path,.edge-endpoint,:hover){opacity:.48}
 </style>

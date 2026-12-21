@@ -1,0 +1,99 @@
+.yx-final .primary, .yx-final .secondary, .yx-final .danger {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+  padding: 5px 9px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.yx-final .primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.yx-final .primary:hover:not(:disabled, [disabled]) { background: var(--accent-strong); }
+.yx-final .secondary:hover:not(:disabled, [disabled]) { background: var(--soft); color: var(--accent-strong); }
+.yx-final .danger { background: var(--danger-bg); border-color: var(--danger-line); color: var(--danger); }
+.yx-final .danger:hover:not(:disabled, [disabled]) { background: var(--danger-hover); }
+.yx-final :is(.primary, .secondary, .danger):is(:disabled, [disabled]) {
+  background: var(--raised);
+  border-color: var(--line);
+  color: var(--muted);
+  opacity: 1;
+  cursor: not-allowed;
+}
+.yx-final .text-button { background: transparent; padding: 3px 0; border: 0; color: var(--accent); font-size: 13px; }
+.yx-final .text-button:hover:not(:disabled) { text-decoration: underline; }
+.yx-final .danger-text { color: var(--danger); }
+.yx-final .wb-control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: auto;
+  min-height: 30px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 620;
+  line-height: 1.4;
+  transition: background-color .16s ease, border-color .16s ease, color .16s ease;
+}
+.yx-final .wb-control:is(:hover, [aria-expanded="true"]):not(:disabled, .is-disabled) {
+  background: var(--soft);
+  border-color: var(--accent-border);
+  color: var(--accent-strong);
+}
+.yx-final .wb-control.is-disabled { opacity: .48; }
+.yx-final .wb-control.is-quiet { background: transparent; border-color: transparent; color: var(--muted); }
+.yx-final .wb-control[aria-pressed="true"] { background: var(--soft); border-color: var(--accent-border); color: var(--accent-strong); }
+.yx-final .wb-control.is-danger { color: var(--danger); }
+.yx-final .wb-control.is-danger:hover:not(:disabled) { background: var(--danger-bg); border-color: var(--danger-line); color: var(--danger); }
+
+.yx-final .wb-input {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--raised);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.yx-final .wb-input::placeholder, .yx-final .wb-input .uni-input-placeholder { color: var(--muted); opacity: 1; }
+.yx-final .wb-input:focus-within { outline: none; border-color: var(--accent-line); box-shadow: 0 0 0 2px var(--tint); }
+.yx-final .wb-input input:focus-visible { outline: none; }
+
+.yx-final .wb-chevron {
+  display: inline-block;
+  flex: 0 0 7px;
+  width: 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+  transition: transform .2s cubic-bezier(.2,.75,.25,1);
+}
+.yx-final [aria-expanded="true"] > .wb-chevron { transform: translateY(1px) rotate(225deg); }
+.yx-final .wb-date-trigger { justify-content: space-between; width: 100%; text-align: left; }
+@media (prefers-reduced-motion: reduce) {
+  .yx-final .wb-control, .yx-final .wb-chevron { transition: none; }
+}
+
+/* Native date-picker fallback keeps the platform wheel sizes and uses the current theme. */
+.uni-picker-container:not(.uni-selector-select) .uni-picker-custom {
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--accent-border);
+  border-radius: 10px;
+  box-shadow: 0 9px 25px var(--canvas-float-shadow);
+  --uni-picker-arrow-color: transparent;
+}
+.uni-picker-container:not(.uni-selector-select) .uni-picker-content { background: var(--paper); }
+.uni-picker-container:not(.uni-selector-select) .uni-picker-action.uni-picker-action-cancel { color: var(--muted); }
+.uni-picker-container:not(.uni-selector-select) .uni-picker-action.uni-picker-action-confirm { color: var(--accent-strong); }
+.uni-picker-container:not(.uni-selector-select) .uni-picker-header::after { border-color: var(--line); }
+.uni-picker-container:not(.uni-selector-select) .uni-picker-item { color: var(--ink); }

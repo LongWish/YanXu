@@ -1,5 +1,6 @@
 import pagesJson from '@/pages.json'
 import config from '@/uni_modules/uni-id-pages/config.js'
+import { currentSessionUid, loginUrl, workbenchUrl } from '@/services/session.js'
 
 const uniIdCo = uniCloud.importObject("uni-id-co")
 const db = uniCloud.database();
@@ -36,28 +37,20 @@ export const mutations = {
 			})
 
 		} else {
-      // 不等待联网查询，立即更新用户_id确保store.userInfo中的_id是最新的
-      const _id = uniCloud.getCurrentUserInfo().uid
-      this.setUserInfo({_id},{cover:true})
-      // 查库获取用户信息，更新store.userInfo
-			const uniIdCo = uniCloud.importObject("uni-id-co", {
-				customUI: true
-			})
+			const uid = currentSessionUid()
+			if (!uid) return
+			if (store.userInfo?._id !== uid) this.setUserInfo({ _id: uid }, { cover: true })
 			try {
-				let res = await usersTable.where("'_id' == $cloudEnv_uid")
+				const res = await usersTable.where("'_id' == $cloudEnv_uid")
 					.field('mobile,nickname,username,email,avatar_file')
 					.get()
-
-				const realNameRes = await uniIdCo.getRealNameInfo()
-
-				// console.log('fromDbData',res.result.data);
-				this.setUserInfo({
-					...res.result.data[0],
-					realNameAuth: realNameRes
-				})
-			} catch (e) {
-				this.setUserInfo({},{cover:true})
-				console.error(e.message, e.errCode);
+				if (currentSessionUid() !== uid) return
+				this.setUserInfo({ ...res.result.data[0], _id: uid })
+				const auth = uniCloud.importObject('uni-id-co', { customUI: true })
+				const realNameAuth = await auth.getRealNameInfo()
+				if (currentSessionUid() === uid) this.setUserInfo({ realNameAuth })
+			} catch (_) {
+				// The session is still usable while optional profile data is unavailable.
 			}
 		}
 	},
@@ -79,13 +72,14 @@ export const mutations = {
 				console.error(e);
 			}
 		}
-		uni.removeStorageSync('uni_id_token');
+		this.clearSession()
+		uni.$emit('uni-id-pages-logout')
+		uni.reLaunch({ url: loginUrl })
+	},
+	clearSession() {
+		uni.removeStorageSync('uni_id_token')
 		uni.setStorageSync('uni_id_token_expired', 0)
-    this.setUserInfo({},{cover:true})
-    uni.$emit('uni-id-pages-logout')
-		uni.redirectTo({
-			url: `/${pagesJson.uniIdRouter && pagesJson.uniIdRouter.loginPage ? pagesJson.uniIdRouter.loginPage: 'uni_modules/uni-id-pages/pages/login/login-withoutpwd'}`,
-		});
+		this.setUserInfo({}, { cover: true })
 	},
 	loginBack (e = {}) {
 		const {uniIdRedirectUrl = ''} = e
@@ -131,7 +125,7 @@ export const mutations = {
 	},
 	loginSuccess(e = {}){
 		const {
-			showToast = true, toastText = '登录成功', autoBack = true, uniIdRedirectUrl = '', passwordConfirmed
+			showToast = true, toastText = '登录成功', autoBack = true, uniIdRedirectUrl = '', passwordConfirmed, returnToWorkbench
 		} = e
 		// console.log({toastText,autoBack});
 		if (showToast) {
@@ -156,6 +150,7 @@ export const mutations = {
 		}
 
 		if (autoBack) {
+			if (returnToWorkbench) return uni.reLaunch({ url: workbenchUrl })
 			this.loginBack({uniIdRedirectUrl})
 		}
 	}

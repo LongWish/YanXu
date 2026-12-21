@@ -2,6 +2,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const { createRequire } = require('node:module')
 const test = require('node:test')
+const { pathToFileURL } = require('node:url')
 const { compileFunction } = require('node:vm')
 
 function matches(value, condition) {
@@ -649,8 +650,9 @@ test('registration permits users while protecting the administrator initializati
 })
 
 test('the client discards old pages and starts again on a revision mismatch', async () => {
-  const read = fs.readFileSync(require.resolve('../services/project.js'), 'utf8')
-  const { listAll } = await import('data:text/javascript;base64,' + Buffer.from(read).toString('base64'))
+  const source = fs.readFileSync(require.resolve('../services/project.js'), 'utf8')
+    .replace("'./example-projects.mjs'", JSON.stringify(pathToFileURL(require.resolve('../services/example-projects.mjs')).href))
+  const { listAll } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))
   const requests = []
   uniCloud.importObject = () => ({
     async listProjectTasks(input) {

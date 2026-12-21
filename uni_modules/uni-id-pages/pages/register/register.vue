@@ -27,6 +27,7 @@
 <script>
 import baseRules from './validator.js'
 import mixin from '@/uni_modules/uni-id-pages/common/login-page.mixin.js'
+import { currentSessionUid, workbenchUrl } from '@/services/session.js'
 
 const loginPage = 'uni_modules/uni-id-pages/pages/login/login-withpwd'
 
@@ -50,6 +51,9 @@ export default {
       },
       submitting: false
     }
+  },
+  onShow() {
+    if (currentSessionUid()) uni.reLaunch({ url: workbenchUrl })
   },
   methods: {
     async submit() {
@@ -75,8 +79,7 @@ export default {
         if (result.errCode || !result.newToken?.token) {
           throw new Error(result.errMsg || '注册未完成，请重试')
         }
-        this.uniIdRedirectUrl ||= '/pages/account/index'
-        this.loginSuccess({ ...result, toastText: '注册成功' })
+        this.loginSuccess({ ...result, toastText: '注册成功', returnToWorkbench: true })
       } catch (error) {
         uni.showToast({ title: error.errMsg || error.message || '注册失败，请重试', icon: 'none' })
         this.$refs.captcha.getImageCaptcha()

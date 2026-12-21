@@ -1,4 +1,6 @@
-# 研序联调云空间
+# 研序演示与联调云空间
+
+`yanxu` 空间当前载有《研序浅色工作台(2)》的两份演示项目「电子学实验汇报」与「课程成果海报」，旧示例和联调项目已移到最近删除。前端经 `services/example-projects.mjs` 对这两份演示项目做只读展示映射，不影响用户自建项目。
 
 在 HBuilderX 中关联同一个研序支付宝云空间。官方云对象位于 `uni_modules/uni-id-pages/uniCloud/cloudfunctions/uni-id-co`，Schema 位于同模块的 `uniCloud/database`。先确认目标空间中已有的 uni-id 配置与集合，再部署需要的模块和 Schema。
 

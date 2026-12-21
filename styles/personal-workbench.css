@@ -1,0 +1,40 @@
+.yx-final .personal { padding-top: 25px; padding-bottom: 15px; }
+.yx-final .personal-heading { display: flex; justify-content: space-between; align-items: end; flex-wrap: wrap; gap: 12px; margin-bottom: 21px; }
+.yx-final .personal-heading h1 { font-size: 34px; line-height: 1.18; letter-spacing: -.035em; }
+.yx-final .personal-heading p { margin-top: 8px; font-size: 13px; }
+.yx-final .personal-filter { display: flex; align-items: center; gap: 9px; font-size: 13px; color: var(--muted); }
+.yx-final .personal-layout { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(280px, 1fr); gap: 16px; align-items: start; }
+.yx-final .personal-group, .yx-final .personal-details { border: 1px solid var(--line); background: var(--paper); border-radius: 12px; }
+.yx-final .personal-group h2 { display: flex; align-items: center; gap: 7px; padding: 12px 15px; border-bottom: 1px solid var(--border-soft); }
+.yx-final .personal-group h2 span { color: var(--muted); font-weight: 550; font-size: 12px; }
+.yx-final .personal-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(64px, .63fr) auto; gap: 9px; align-items: center; text-align: left; white-space: normal; width: 100%; border: 0; border-radius:0; background: transparent; padding: 11px 15px; }
+.yx-final .personal-row + .personal-row { border-top: 1px solid var(--border-soft); }
+.yx-final .personal-row:last-child { border-radius: 0 0 12px 12px; }
+.yx-final .personal-row:is(:hover, [aria-current="true"]) { background: var(--soft); }
+.yx-final .personal-row-title strong { font-size: 15px; }
+.yx-final .personal-row-title :is(strong, small), .yx-final .personal-row-status small { display: block; overflow-wrap: anywhere; }
+.yx-final .personal-row small { color: var(--muted); font-size: 11px; margin-top: 3px; }
+.yx-final .personal-row-action { font-size: 12px; color: var(--accent-strong); font-weight: 650; }
+.yx-final .personal-group .empty { padding-left: 15px; }
+.yx-final .personal-details { padding: 16px 18px; }
+.yx-final .personal-details > h2 { margin-bottom: 5px; }
+
+.yx-final .personal-nav, .yx-final .personal-views { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.yx-final .personal-nav { padding-bottom: 12px; border-bottom: 1px solid var(--border-soft); margin-bottom: 12px; }
+.yx-final .personal-nav [aria-current="page"] { background: var(--soft); color: var(--accent-strong); border-color: var(--accent-border); }
+.yx-final .personal-views .view-count { font-size: 11px; color: var(--muted); }
+.yx-final .personal-filters { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin: 12px 0 14px; }
+.yx-final .personal-filters > .wb-input { width: 180px; max-width: 100%; }
+.yx-final .personal-message-layout h2 > .wb-control { margin-left: auto; }
+.yx-final .message-unread .personal-row-title strong { color: var(--accent-strong); }
+.yx-final .desk-error { color: var(--danger); background: var(--danger-bg); padding: 8px 10px; margin-bottom: 10px; border-radius: 7px; overflow-wrap: anywhere; }
+.yx-final .personal-details { min-width:0; }
+.yx-final .personal-task-details .task-detail { padding: 0; }
+
+@container workbench (max-width:780px) {
+  .yx-final .personal-layout { grid-template-columns: minmax(0,1fr); }
+}
+@container workbench (max-width:540px) {
+  .yx-final .personal-row { grid-template-columns: minmax(0,1fr) auto; gap: 5px; }
+  .yx-final .personal-row-action { grid-column: 1/-1; }
+}
