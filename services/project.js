@@ -74,6 +74,23 @@ export const notificationLabels = {
   submission_recheck: '成果进入复核'
 }
 
+export const customProjectMode = { id: 'custom', title: '自定义', desc: '单独设置开工、审核与站内提醒' }
+
+export function workflowMode(workflow) {
+  const settings = workflowSettings(workflow)
+  return workflowPresets.find(preset => (preset.id === 'personal') === (settings.preset === 'personal') &&
+    ['startMode', 'reviewMode', 'notificationMode'].every(key => preset[key] === settings[key])) ?? customProjectMode
+}
+
+export function workflowSummary(workflow) {
+  const { startMode, reviewMode, notificationMode } = workflowSettings(workflow)
+  return [
+    startMode === 'automatic' ? '自动开工' : '手动开工',
+    reviewMode === 'executor' ? '执行人确认完成' : '人工审核',
+    notificationMode === 'off' ? '关闭提醒' : '站内提醒'
+  ]
+}
+
 // uni-id 的 avatar_file 是云端文件对象，avatar 可能是普通字符串；这里统一取可展示的 URL。
 export function avatarUrl(avatar) {
   if (!avatar) return ''

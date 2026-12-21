@@ -25,7 +25,8 @@
               <path class="edge-arrow" :d="edge.arrow" />
               <path class="edge-hit" :d="edge.curve" pointer-events="stroke" />
             </g>
-            <path id="edge-preview" :d="previewStyle" :data-validity="portTarget ? (connection.error ? 'invalid' : 'valid') : null" />
+            <path id="edge-preview" :d="previewStyle" :data-kind="connection.kind"
+              :data-validity="portTarget ? (connection.error ? 'invalid' : 'valid') : null" />
           </svg>
           <view v-if="alignment.x !== null" class="alignment-guide vertical" :style="{ left: (alignment.x + nodeWidth / 2) + 'px' }" aria-hidden="true" />
           <view v-if="alignment.y !== null" class="alignment-guide horizontal" :style="{ top: (alignment.y + nodeHeight / 2) + 'px' }" aria-hidden="true" />
@@ -90,7 +91,7 @@
 
 <script>
 import { exampleLayout } from '@/services/example-projects.mjs'
-import { acceptsDependencies, arrangeTaskPositions, checkCanvasLink, orderTaskLayers, taskLayers } from '@/services/task-network.mjs'
+import { acceptsDependencies, arrangeTaskPositions, checkCanvasLink, orderTaskLayers, taskEdgePath, taskLayers } from '@/services/task-network.mjs'
 import { statusLabels, formatTime } from '@/services/project.js'
 import MemberAvatar from '@/components/member-avatar/member-avatar.vue'
 
@@ -160,11 +161,6 @@ function arrangeAround(id, position, neighbors) {
     positions[node.task.taskId] = slot
   }
   return positions
-}
-
-function curve(x,y,toX,toY) {
-  const bend = Math.max(29, Math.abs(toX-x)*.48)
-  return `M ${x} ${y} C ${x+bend} ${y} ${toX-bend} ${toY} ${toX-5} ${toY}`
 }
 
 export default {
@@ -248,7 +244,7 @@ export default {
           return [{
             id, fromId, target: to.task, label, reference, pending: !reference && from.task.status !== 'approved',
             arrow: 'M ' + (to.x-4) + ' ' + (to.y+nodeHeight/2) + ' l -8 -4 v 8 Z',
-            curve: curve(from.x + nodeWidth, from.y + nodeHeight / 2, to.x, to.y + nodeHeight / 2)
+            curve: this.edgePath(from, to, nodes)
           }]
         })
       })
@@ -268,7 +264,15 @@ export default {
     zoomPercent() { return Math.round(this.zoom * 100) },
     canResetFit() { return this.fitActive && this.zoomPercent < 100 },
     nextEffect() { return (this.effect + 1) % this.effects.length },
-    previewStyle() { return this.pointer && curve(...this.pointer) }
+    previewStyle() {
+      if (this.portTarget && this.portSource) {
+        const { nodes } = this.diagram
+        const from = nodes.find(node => node.task.taskId === this.portSource)
+        const to = nodes.find(node => node.task.taskId === this.portTarget)
+        if (from && to && from !== to) return this.edgePath(from, to, nodes)
+      }
+      return this.pointer && taskEdgePath(...this.pointer)
+    }
   },
   mounted() {
     this.restoreLayout()
@@ -329,7 +333,12 @@ export default {
     canReceive: acceptsDependencies,
     inboundLabel(task) {
       if (task.status === 'approved') return '添加关联标记'
+      if (['pending_review', 'recheck'].includes(task.status)) return '接收正式前置，需预览影响'
       return this.canReceive(task) ? '接收前置任务' : '任务已开工，前置关系已锁定'
+    },
+    edgePath(from, to, nodes) {
+      return taskEdgePath(from.x + nodeWidth, from.y + nodeHeight / 2, to.x, to.y + nodeHeight / 2,
+        nodes, { width: nodeWidth, height: nodeHeight })
     },
     select(id) {
       if (this.suppressClick) return

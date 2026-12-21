@@ -1,7 +1,7 @@
 <template>
   <section class="recheck-policy" aria-labelledby="project-recheck-title">
     <h3 id="project-recheck-title">成果复核规则</h3>
-    <p id="project-recheck-help">用于修改交付物、验收要求、前置关系，或撤回验收时。</p>
+    <p id="project-recheck-help">撤回验收或调整已提交成果的验收依据时，按这里的规则处理。例如上游测量数据的验收被撤回，已经通过的结果图要不要重查。</p>
     <radio-group class="policy-options" aria-labelledby="project-recheck-title" aria-describedby="project-recheck-help"
       @change="select($event.detail.value)">
       <label v-for="option in options" :key="option.id" class="policy-option" :class="{ selected: option.id === modelValue, 'is-disabled': disabled }" @click="select(option.id)">
@@ -44,6 +44,8 @@ const options = [
     permission: '管理员可预览影响，仅组长可确认变更。'
   }
 ]
+
+export function recheckPolicyLabel(id) { return (options.find(option => option.id === id) ?? options[0]).title }
 
 export default {
   props: { modelValue: { type: String, required: true }, disabled: Boolean },

@@ -8,6 +8,8 @@
 .yx-final .personal-group h2 { display: flex; align-items: center; gap: 7px; padding: 12px 15px; border-bottom: 1px solid var(--border-soft); }
 .yx-final .personal-group h2 span { color: var(--muted); font-weight: 550; font-size: 12px; }
 .yx-final .personal-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(64px, .63fr) auto; gap: 9px; align-items: center; text-align: left; white-space: normal; width: 100%; border: 0; border-radius:0; background: transparent; padding: 11px 15px; }
+.yx-final .personal-task-row { grid-template-columns: minmax(0, 1fr) minmax(82px, .36fr) minmax(108px, .38fr); align-items: start; }
+.yx-final .personal-task-row .personal-row-action { text-align: right; padding-top: 2px; }
 .yx-final .personal-row + .personal-row { border-top: 1px solid var(--border-soft); }
 .yx-final .personal-row:last-child { border-radius: 0 0 12px 12px; }
 .yx-final .personal-row:is(:hover, [aria-current="true"]) { background: var(--soft); }
@@ -23,7 +25,7 @@
 .yx-final .personal-nav { padding-bottom: 12px; border-bottom: 1px solid var(--border-soft); margin-bottom: 12px; }
 .yx-final .personal-nav [aria-current="page"] { background: var(--soft); color: var(--accent-strong); border-color: var(--accent-border); }
 .yx-final .personal-views .view-count { font-size: 11px; color: var(--muted); }
-.yx-final .personal-filters { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin: 12px 0 14px; }
+.yx-final .personal-filters { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin: 12px 0 14px; --workbench-control-height: 36px; }
 .yx-final .personal-filters > .wb-input { width: 180px; max-width: 100%; }
 .yx-final .personal-message-layout h2 > .wb-control { margin-left: auto; }
 .yx-final .message-unread .personal-row-title strong { color: var(--accent-strong); }

@@ -65,7 +65,7 @@
 }
 .yx-final .wb-input::placeholder, .yx-final .wb-input .uni-input-placeholder { color: var(--muted); opacity: 1; }
 .yx-final .wb-input:focus-within { outline: none; border-color: var(--accent-line); box-shadow: 0 0 0 2px var(--tint); }
-.yx-final .wb-input input:focus-visible { outline: none; }
+.yx-final .wb-input .uni-input-input:focus { outline: none; box-shadow: none; }
 
 .yx-final .wb-chevron {
   display: inline-block;
@@ -78,22 +78,6 @@
   transition: transform .2s cubic-bezier(.2,.75,.25,1);
 }
 .yx-final [aria-expanded="true"] > .wb-chevron { transform: translateY(1px) rotate(225deg); }
-.yx-final .wb-date-trigger { justify-content: space-between; width: 100%; text-align: left; }
 @media (prefers-reduced-motion: reduce) {
   .yx-final .wb-control, .yx-final .wb-chevron { transition: none; }
 }
-
-/* Native date-picker fallback keeps the platform wheel sizes and uses the current theme. */
-.uni-picker-container:not(.uni-selector-select) .uni-picker-custom {
-  background: var(--paper);
-  color: var(--ink);
-  border: 1px solid var(--accent-border);
-  border-radius: 10px;
-  box-shadow: 0 9px 25px var(--canvas-float-shadow);
-  --uni-picker-arrow-color: transparent;
-}
-.uni-picker-container:not(.uni-selector-select) .uni-picker-content { background: var(--paper); }
-.uni-picker-container:not(.uni-selector-select) .uni-picker-action.uni-picker-action-cancel { color: var(--muted); }
-.uni-picker-container:not(.uni-selector-select) .uni-picker-action.uni-picker-action-confirm { color: var(--accent-strong); }
-.uni-picker-container:not(.uni-selector-select) .uni-picker-header::after { border-color: var(--line); }
-.uni-picker-container:not(.uni-selector-select) .uni-picker-item { color: var(--ink); }

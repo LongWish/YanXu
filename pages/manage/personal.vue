@@ -2,7 +2,6 @@
   <section class="personal">
     <header class="personal-heading">
       <div><h1>个人工作台</h1><p class="muted">{{ actor }} · {{ projects.length }} 个项目</p></div>
-      <button class="secondary" @click="$emit('preferences')">新项目默认设置</button>
     </header>
     <nav class="personal-nav" aria-label="个人工作台">
       <button v-for="item in pages" :key="item.id" class="wb-control is-quiet" :aria-current="page === item.id ? 'page' : null" @click="page = item.id">
@@ -23,15 +22,16 @@
         <div class="personal-filter"><span>所属项目</span>
           <workbench-select v-model="index" :options="choices" label-key="name" label="所属项目" />
         </div>
-        <label class="personal-filter">截止日期
-          <picker mode="date" :value="date" @change="date = $event.detail.value"><view class="wb-control wb-date-trigger">{{ date || '选择日期' }}<i class="wb-chevron" aria-hidden="true"></i></view></picker>
-        </label>
+        <div class="personal-filter">
+          <label for="personal-due-date">截止日期</label>
+          <workbench-date v-model="date" input-id="personal-due-date" label="截止日期" compact />
+        </div>
         <button v-if="date || search || index" class="text-button" @click="date = ''; search = ''; index = 0">清除筛选</button>
       </div>
       <div class="personal-layout">
         <section class="personal-group">
           <h2>{{ filters.find(item => item.id === view).label }} <span>{{ rows.length }} 项</span></h2>
-          <button class="personal-row" v-for="task in rows" :key="task.taskId" :aria-current="taskId === task.taskId ? 'true' : 'false'" @click="inspect(task.taskId)">
+          <button class="personal-row personal-task-row" v-for="task in rows" :key="task.taskId" :aria-current="taskId === task.taskId ? 'true' : 'false'" @click="inspect(task.taskId)">
             <span class="personal-row-title"><strong>{{ task.title }}</strong><small>{{ task.projectName }} · {{ task.dueAt ? (task.overdue ? '已逾期 · ' : '') + formatTime(task.dueAt) : '未定截止' }}</small></span>
             <span class="personal-row-status"><span class="tag" :class="task.status">{{ statusLabels[task.status] }}</span><small v-if="taskNote(task)">{{ taskNote(task) }}</small></span>
             <span class="personal-row-action">{{ action(task) }} →</span>
@@ -74,14 +74,15 @@
 
 <script>
 import WorkbenchSelect from '@/components/workbench-select/workbench-select.vue'
+import WorkbenchDate from '@/components/workbench-date/workbench-date.vue'
 import TaskDetail from '@/components/task-detail/task-detail.vue'
 import PersonalProjects from './personal-projects.vue'
 import { callProject, listAll, dateParts, formatTime, notificationLabels, statusLabels } from '@/services/project.js'
 
 export default {
-  components: { WorkbenchSelect, TaskDetail, PersonalProjects },
+  components: { WorkbenchSelect, WorkbenchDate, TaskDetail, PersonalProjects },
   props: { projects: { type: Array, required: true }, actor: String, uid: { type: String, required: true }, projectId: String, busy: Boolean },
-  emits: ['joined', 'left', 'project', 'preferences', 'invite', 'changed'],
+  emits: ['joined', 'left', 'project', 'invite', 'changed'],
   data() {
     return {
       pages: [{ id: 'tasks', label: '我的任务' }, { id: 'projects', label: '我的项目' }, { id: 'messages', label: '站内消息' }],

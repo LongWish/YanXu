@@ -37,7 +37,13 @@
           <text class="label">前置任务</text>
           <button v-for="id in task.prerequisiteIds" :key="id" class="entry" @click="openTask(id)">{{ tasksById[id]?.title || '前置任务' }} · {{ task.blockingTaskIds.includes(id) ? '尚未通过' : (statusLabels[tasksById[id]?.status] || '查看详情') }}</button>
         </template>
-        <text v-if="!delivery && task.progressNote" class="meta">最近进展 {{ task.progressNote }}</text>
+        <view v-if="!delivery && task.progressNote" class="task-progress-note">
+          <view class="row">
+            <text class="task-progress-title">最近进展</text>
+            <text v-if="task.progressUpdatedAt" class="meta task-progress-time">{{ formatTime(task.progressUpdatedAt) }}</text>
+          </view>
+          <text class="meta task-progress-body">{{ task.progressNote }}</text>
+        </view>
         <view class="actions" v-if="!delivery && mine && task.status === 'ready' && task.startMode !== 'automatic'"><button class="btn primary" :disabled="busy" @click="mutate('startTask')">开始任务</button></view>
       </view>
 
@@ -142,6 +148,7 @@
       </view>
       </div>
     </template>
+    <workbench-confirm ref="confirmation" />
   </section>
 </template>
 
@@ -149,9 +156,10 @@
 import { callProject, listAll, formatTime, requestId, statusLabels, memberDirectory } from '@/services/project.js'
 import MemberAvatar from '@/components/member-avatar/member-avatar.vue'
 import AvatarStack from '@/components/member-avatar/avatar-stack.vue'
+import WorkbenchConfirm from '@/components/workbench-confirm/workbench-confirm.vue'
 
 export default {
-  components: { MemberAvatar, AvatarStack },
+  components: { MemberAvatar, AvatarStack, WorkbenchConfirm },
   props: {
     id: { type: String, required: true },
     requestedVersion: { type: String, default: '' },
@@ -390,10 +398,9 @@ export default {
         submissionId: this.activeSubmission.submissionId, decision, comment: this.comment.trim(), version: this.task.version
       }, () => { this.comment = '' })
     },
-    withdraw(item) {
-      uni.showModal({ title: '撤回成果', content: '本版保留在成果历史中。', success: ({ confirm }) => {
-        if (confirm && !this.disposed) this.mutate('withdrawSubmission', { submissionId: item.submissionId, version: this.task.version })
-      } })
+    async withdraw(item) {
+      const confirmed = await this.$refs.confirmation.ask({ title: '撤回成果', content: '本版保留在成果历史中。', confirmText: '撤回成果' })
+      if (confirmed && !this.disposed) return this.mutate('withdrawSubmission', { submissionId: item.submissionId, version: this.task.version })
     },
     confirmRecheck() {
       if (!this.activeSubmission) return
@@ -433,6 +440,10 @@ export default {
 .version-card { margin-top:10px; background:var(--raised); }
 .version-card.focused { border-color:var(--accent); }
 .task-summary { background:linear-gradient(155deg,var(--soft),var(--paper) 70%); }
+.task-progress-note { margin-top:14px; padding-top:11px; border-top:1px solid var(--line); }
+.task-progress-title { color:var(--ink); font-size:13px; font-weight:680; }
+.task-progress-time { margin-top:0; font-size:12px; }
+.task-progress-body { line-height:1.55; }
 .row,.person-line,.attach-row,.actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 .row { justify-content:space-between; }
 .task-detail .actions { justify-content:flex-start; margin-top:9px; }

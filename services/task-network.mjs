@@ -90,9 +90,41 @@ export function checkDependency(tasks, from, to) {
   const reviewChange = ['pending_review', 'recheck', 'approved'].includes(child.status)
   const timingWarning = Number.isFinite(parent.dueAt) && Number.isFinite(child.plannedStartAt) && parent.dueAt > child.plannedStartAt
   return {
-    warning: reviewChange ? '此任务有成果记录，松手后预览影响并确认。'
+    warning: reviewChange ? '目标已有成果，新增正式前置前需预览影响。'
       : timingWarning ? '前置任务的截止晚于后续的计划开工。' : ''
   }
+}
+
+export function taskEdgePath(x, y, toX, toY, nodes = [], { width, height } = {}) {
+  if (toX > x || !nodes.length) {
+    const bend = Math.max(29, Math.abs(toX - x) * .48)
+    return `M ${x} ${y} C ${x + bend} ${y} ${toX - bend} ${toY} ${toX - 5} ${toY}`
+  }
+
+  const left = toX - 15
+  const right = x + 15
+  const tracks = [
+    (y + toY) / 2, Math.min(y, toY) - height / 2 - 13, Math.max(y, toY) + height / 2 + 13,
+    Math.min(...nodes.map(node => node.y)) - 13, Math.max(...nodes.map(node => node.y + height)) + 13
+  ].filter(track => Math.abs(track - y) >= 12 && Math.abs(track - toY) >= 12)
+
+  // Prefer the shortest track that keeps the return line outside the cards.
+  const hits = (node, x1, x2, y1, y2) => x1 < node.x + width + 5 && x2 > node.x - 5 &&
+    Math.min(y1, y2) < node.y + height + 5 && Math.max(y1, y2) > node.y - 5
+  const routes = tracks.map(track => ({
+    track,
+    crossings: nodes.filter(node => hits(node, left, right, track, track) ||
+      hits(node, right, right, y, track) || hits(node, left, left, track, toY)).length,
+    distance: Math.abs(track - y) + Math.abs(track - toY)
+  }))
+  routes.sort((a, b) => a.crossings - b.crossings || a.distance - b.distance)
+  const { track } = routes[0]
+  const outbound = Math.sign(track - y) * 6
+  const inbound = Math.sign(toY - track) * 6
+  return `M ${x} ${y} H ${right - 6} Q ${right} ${y} ${right} ${y + outbound}
+    V ${track - outbound} Q ${right} ${track} ${right - 6} ${track}
+    H ${left + 6} Q ${left} ${track} ${left} ${track + inbound}
+    V ${toY - inbound} Q ${left} ${toY} ${left + 6} ${toY} H ${toX - 5}`
 }
 
 export function checkCanvasLink(tasks, from, to) {

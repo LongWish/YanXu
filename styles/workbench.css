@@ -249,6 +249,8 @@
 .yx-final .snap-y { left: 0; right: 0; height: 0; border-top: 1px dashed var(--accent); }
 .yx-final .port.in.invalid-target { background: var(--danger-bg); border-color: var(--danger); box-shadow: 0 0 0 3px var(--danger-line); }
 .yx-final #edge-preview[data-validity="valid"] { stroke-width: 3.25; }
+.yx-final #edge-preview[data-validity="valid"][data-kind="dependency"] { stroke-dasharray: none; }
+.yx-final #edge-preview[data-validity="valid"][data-kind="reference"] { stroke-dasharray: 1 5; stroke-linecap: round; }
 .yx-final #edge-preview[data-validity="invalid"] { stroke: var(--danger); stroke-width: 3.25; }
 .yx-final .node:has(.port.in.connecting), .yx-final .node:has(.port.in.invalid-target) { border-color: var(--accent); }
 .yx-final .node:has(.port.in.invalid-target) { border-color: var(--danger); }
@@ -806,7 +808,6 @@
 .yx-final .workspace-header { position: relative; gap: 10px 16px; padding: 8px 0; flex-wrap: wrap; }
 .yx-final .workspace-location, .yx-final .workspace-actions { min-width: 0; flex-wrap: wrap; }
 .yx-final .account-view, .yx-final .detail-view { padding: 20px 0; min-width: 0; }
-.yx-final .account-settings { width: min(100%, 780px); min-height: 0; }
 .yx-final .account-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
 .yx-final .single-panel [aria-pressed="true"] { color: var(--accent-strong); background: var(--soft); border-color: var(--accent-line); }
 .yx-final .overview-progress { min-width: 0; }

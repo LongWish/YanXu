@@ -50,9 +50,7 @@
 .yx-final .project-list { padding: 4px 0 0 10px; }
 .yx-final .project-list uni-button { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; padding: 7px 8px; border: 1px solid transparent; border-radius: 7px; color: var(--muted); background: none; text-align: left; }
 .yx-final .project-list uni-button > span { overflow: hidden; text-overflow: ellipsis; }
-.yx-final .project-list uni-button::before { content: ""; flex: 0 0 6px; height: 6px; border-radius: 2px; background: var(--accent-line); transform: rotate(45deg); }
 .yx-final .project-list uni-button:hover, .yx-final .project-list uni-button[aria-current="true"] { background: var(--soft); color: var(--accent-strong); }
-.yx-final .project-list uni-button[aria-current="true"]::before { background: var(--accent); box-shadow: 0 0 7px var(--glow); }
 .yx-final .project-list p { padding: 4px 8px; }
 .yx-final .sidebar-foot { height: 62px; border-top: 1px solid var(--border-soft); gap: 10px; }
 .yx-final .sidebar-foot .account-text { display: grid; gap: 1px; white-space: nowrap; }

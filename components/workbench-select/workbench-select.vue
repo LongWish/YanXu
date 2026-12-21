@@ -148,7 +148,7 @@ export default {
   justify-content: space-between;
   gap: 10px;
   width: 100%;
-  min-height: 34px;
+  min-height: var(--workbench-control-height, 34px);
   padding: 5px 10px;
   font-weight: 550;
   text-align: left;

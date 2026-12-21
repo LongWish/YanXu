@@ -350,10 +350,9 @@ function dateStart(date) {
 }
 
 function reviewChangeInput(input) {
-  const reason = requiredText(input.reason, '变更原因', 4000)
   const action = input.action
   ensure(['revoke_acceptance', 'update_review_basis'].includes(action), 'INVALID_INPUT', '复核变更类型无效')
-  if (action === 'revoke_acceptance') return { action, reason }
+  if (action === 'revoke_acceptance') return { action }
   const changes = input.changes
   ensure(changes && typeof changes === 'object' && !Array.isArray(changes) && Object.keys(changes).length &&
     Object.keys(changes).every(key => ['deliverable', 'acceptanceCriteria', 'prerequisiteIds'].includes(key)),
@@ -363,7 +362,7 @@ function reviewChangeInput(input) {
     if (key in changes) fields[key] = requiredText(changes[key], key, 4000)
   }
   if ('prerequisiteIds' in changes) fields.prerequisiteIds = idList(changes.prerequisiteIds, '前置任务').sort()
-  return { action, reason, changes: fields }
+  return { action, changes: fields }
 }
 
 function reviewChangePlan(project, revision, task, graph, actor, change) {
@@ -810,6 +809,7 @@ module.exports = {
 
   async confirmReviewChange(uid, input) {
     const change = reviewChangeInput(input)
+    const reason = requiredText(input.reason, '变更原因', 4000)
     const confirmation = requiredText(input.confirmation, '变更确认标识', 128)
     return taskWrite(uid, input, async (transaction, project, task, actor) => {
       requireManager(actor)
@@ -821,7 +821,7 @@ module.exports = {
       ensure(plan.canConfirm, 'OWNER_CONFIRMATION_REQUIRED', '此变更须由当前组长确认')
       const now = Date.now()
       const revoke = change.action === 'revoke_acceptance'
-      const event = { action: change.action, by: uid, at: now, reason: change.reason, sourceTaskId: task._id }
+      const event = { action: change.action, by: uid, at: now, reason, sourceTaskId: task._id }
       for (const impact of plan.impacts) {
         const row = graph.get(impact.taskId)
         const isSource = row._id === task._id

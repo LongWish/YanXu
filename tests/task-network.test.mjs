@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { arrangeTaskPositions, checkCanvasLink, checkDependency, formatDependencyError, orderTaskLayers, taskLayers, withPrerequisites } from '../services/task-network.mjs'
+import { arrangeTaskPositions, checkCanvasLink, checkDependency, formatDependencyError, orderTaskLayers, taskEdgePath, taskLayers, withPrerequisites } from '../services/task-network.mjs'
 
 const task = (taskId, ...prerequisiteIds) => ({ taskId, prerequisiteIds })
 
@@ -117,4 +117,26 @@ test('one-click arrangement keeps dependency layers and separates cards from a l
     positions.b.y < Math.min(positions.a.y, positions.c.y) - sizes.height / 2)
   assert.deepEqual(arrangeTaskPositions(tasks, sizes), positions)
   assert.throws(() => arrangeTaskPositions([task('a', 'b'), task('b', 'a')], sizes), /循环/)
+})
+
+test('a return line uses an open track between the cards or moves around an obstruction', () => {
+  const from = { x: 410, y: 80 }
+  const to = { x: 140, y: 226 }
+  const dimensions = { width: 204, height: 102 }
+  const route = obstacles => taskEdgePath(614, 131, 140, 277, [from, to, ...obstacles], dimensions)
+  assert.match(route([]), /Q 629 204 623 204/)
+  assert.match(route([{ x: 350, y: 190 }]), /Q 629 67 623 67/)
+  assert.match(route([]), /^M 614 131 .* H 135$/s)
+})
+
+test('the receiving task determines whether a link becomes a prerequisite or a marker', () => {
+  const tasks = [
+    { taskId: 'source', title: '已通过的图表', status: 'approved' },
+    { taskId: 'recheck', title: '待复核的结果', status: 'recheck' },
+    { taskId: 'approved', title: '已通过的汇报', status: 'approved' }
+  ]
+  const formal = checkCanvasLink(tasks, 'source', 'recheck')
+  assert.equal(formal.kind, 'dependency')
+  assert.match(formal.warning, /正式前置.*预览影响/)
+  assert.equal(checkCanvasLink(tasks, 'source', 'approved').kind, 'reference')
 })

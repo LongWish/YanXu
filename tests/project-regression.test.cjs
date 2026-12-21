@@ -622,12 +622,12 @@ test('preserve keeps downstream approvals valid and leaves their successors avai
   assert.equal(editPreview.impacts[0].toStatus, 'approved')
   assert.equal((await confirmChange('two', edit, editPreview)).errCode, 0)
   assert.equal(live.tasks.B.acceptanceCriteria, edit.changes.acceptanceCriteria)
-  const input = { taskId: 'A', action: 'revoke_acceptance', reason: '上游重新测量' }
+  const input = { taskId: 'A', action: 'revoke_acceptance' }
   assert.equal((await tasks.getTask('worker', { taskId: 'C' })).status, 'ready')
   const preview = await tasks.previewReviewChange('two', input)
   assert.equal(preview.recheckPolicy, 'preserve')
   assert.deepEqual(preview.impacts.map(row => [row.taskId, row.toStatus]), [['A', 'changes_requested'], ['B', 'approved']])
-  assert.equal((await confirmChange('two', input, preview)).errCode, 0)
+  assert.equal((await confirmChange('two', { ...input, reason: '上游重新测量' }, preview)).errCode, 0)
   assert.equal(live.tasks.B.status, 'approved')
   assert.equal((await tasks.getTask('worker', { taskId: 'C' })).status, 'ready')
   assert.equal(live.task_submissions['A-v1'].reviewStatus, 'approved')
@@ -637,11 +637,16 @@ test('preserve keeps downstream approvals valid and leaves their successors avai
 test('a pending version sent to recheck can be withdrawn only with the current task version', async () => {
   seed()
   reviewedTask('A', 'pending_review')
-  const input = { taskId: 'A', action: 'update_review_basis', reason: '调整要求', changes: {
+  const input = { taskId: 'A', action: 'update_review_basis', changes: {
     acceptanceCriteria: '注明取样时间'
   } }
   const preview = await tasks.previewReviewChange('two', input)
-  assert.equal((await confirmChange('two', input, preview)).errCode, 0)
+  assert.equal((await confirmChange('two', input, preview)).errCode, 'INVALID_INPUT')
+  assert.equal((await confirmChange('two', { ...input, reason: '   ' }, preview)).errCode, 'INVALID_INPUT')
+  assert.equal(live.tasks.A.status, 'pending_review')
+  assert.equal(live.projects.p.revision, preview.revision)
+  assert.equal(live.task_submissions['A-v1'].reviewHistory, undefined)
+  assert.equal((await confirmChange('two', { ...input, reason: '  调整要求  ' }, preview)).errCode, 0)
   const target = { taskId: 'A', submissionId: 'A-v1' }
   assert.equal((await invoke('worker', 'withdrawSubmission', { ...target, version: 1 })).errCode, 'REVIEW_CONFLICT')
   assert.equal((await invoke('worker', 'withdrawSubmission', { ...target, version: live.tasks.A.version })).errCode, 0)
@@ -702,7 +707,10 @@ test('owner confirmation binds the project revision and proposed fields, with no
   const preview = await tasks.previewReviewChange('two', input)
   assert.equal(preview.canConfirm, false)
   assert.equal((await confirmChange('two', input, preview)).errCode, 'OWNER_CONFIRMATION_REQUIRED')
-  assert.equal((await confirmChange('one', { ...input, reason: '另一项变更' }, preview)).errCode, 'RECHECK_PREVIEW_STALE')
+  assert.equal((await confirmChange('one', {
+    ...input, changes: { ...input.changes, acceptanceCriteria: '另一项变更' }
+  }, preview)).errCode, 'RECHECK_PREVIEW_STALE')
+  assert.equal((await tasks.previewReviewChange('one', { ...input, reason: '事先填写的原因' })).confirmation, preview.confirmation)
   assert.equal((await invoke('one', 'previewReviewChange', {
     ...input, changes: { prerequisiteIds: ['B'] }
   })).errCode, 'DEPENDENCY_CYCLE')
