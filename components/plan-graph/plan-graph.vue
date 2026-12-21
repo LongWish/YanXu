@@ -1,5 +1,5 @@
 <template>
-  <view ref="graph" class="graph-panel" :class="{tracing}">
+  <view ref="graph" class="graph-panel" :class="{ tracing, 'has-selected-edge': selectedEdge }">
     <view class="graph-heading">
       <view class="graph-title"><text class="network-title">工作网络</text><span>{{ tasks.length }} 项任务 · {{ diagram.edges.length }} 条依赖</span></view>
       <view class="graph-tools">
@@ -32,19 +32,19 @@
         <view ref="board" class="board" :style="{ width: diagram.width + 'px', height: diagram.height + 'px', transform: 'scale(' + zoom + ')' }">
           <svg id="edges" role="group" aria-label="依赖连线">
             <g v-for="edge in diagram.edges" :key="edge.id" class="graph-edge edge" :class="{'edge-waiting':edge.pending, 'on-path':path.has(edge.fromId) && path.has(edge.target.taskId)}"
-              role="button" tabindex="0" :aria-pressed="chosenEdge === edge.id" :aria-label="edge.label" @click="choose(edge)" @keydown.enter="choose(edge)">
+              role="button" tabindex="0" :aria-pressed="chosenEdge === edge.id" :aria-label="edge.label" @click.stop="choose(edge)" @keydown.enter.prevent="choose(edge)" @keydown.space.prevent="choose(edge)">
               <path class="edge-stroke" :d="edge.curve" />
               <path class="edge-arrow" :d="edge.arrow" />
               <path class="edge-hit" :d="edge.curve" pointer-events="stroke" />
             </g>
-            <path id="edge-preview" :d="previewStyle" />
+            <path id="edge-preview" :d="previewStyle" :data-validity="portTarget ? (connection.error ? 'invalid' : 'valid') : null" />
           </svg>
           <view v-if="alignment.x !== null" class="alignment-guide vertical" :style="{ left: (alignment.x + nodeWidth / 2) + 'px' }" aria-hidden="true" />
           <view v-if="alignment.y !== null" class="alignment-guide horizontal" :style="{ top: (alignment.y + nodeHeight / 2) + 'px' }" aria-hidden="true" />
-          <view v-for="node in diagram.nodes" :key="node.task.taskId" class="node" :class="[node.task.status, {'on-path':path.has(node.task.taskId), selected: selectedId === node.task.taskId || portSource === node.task.taskId, dragging: draggingId === node.task.taskId, located: locatedId === node.task.taskId}]"
+          <view v-for="node in diagram.nodes" :key="node.task.taskId" class="node" :class="[node.task.status, {'on-path':path.has(node.task.taskId), selected: selectedId === node.task.taskId || portSource === node.task.taskId, 'edge-endpoint': edgeEndpoints.includes(node.task.taskId), dragging: draggingId === node.task.taskId, located: locatedId === node.task.taskId}]"
             :style="{ left: node.x + 'px', top: node.y + 'px' }" :data-node="node.task.taskId">
-            <button v-if="editable && canReceive(node.task)" class="port in inbound" :data-target="node.task.taskId" aria-label="接收前置任务" @click.stop="finishPort(node.task.taskId)" />
-            <button class="node-body" @click="select(node.task.taskId)" @dblclick="$emit('open', node.task.taskId)">
+            <button v-if="editable && (canReceive(node.task) || portSource)" class="port in inbound" :class="{ connecting: portTarget === node.task.taskId && !connection.error, 'invalid-target': portTarget === node.task.taskId && connection.error }" :data-target="node.task.taskId" aria-label="接收前置任务" @pointerenter="hoverPort(node.task.taskId)" @pointerleave="hoverPort('')" @focus="hoverPort(node.task.taskId)" @blur="hoverPort('')" @click.stop="finishPort(node.task.taskId)" />
+            <button class="node-body" @click="select(node.task.taskId)" @dblclick.stop="open(node.task.taskId)">
               <view class="node-top">
                 <text class="tag" :class="node.task.status" :data-state="node.task.status">{{ statusLabels[node.task.status] || node.task.status }}</text>
                 <text class="node-date">{{ node.task.overdue ? '逾期 · ' : '' }}{{ shortDate(node.task.dueAt) }}</text>
@@ -70,15 +70,18 @@
           <button aria-label="放大画布" :disabled="zoom >= 2" @click="setZoom(zoom + .1)">+</button>
         </view>
         <label class="canvas-effect"><span>浮层</span>
-          <picker :range="effects" range-key="name" :value="effect" @change="effect = Number($event.detail.value)">{{ effects[effect].name }} ⌄</picker>
+          <picker :range="effects" range-key="name" :value="effect" @change="changeEffect(Number($event.detail.value))">{{ effects[effect].name }} ⌄</picker>
         </label>
       </view>
-      <view class="minimap" aria-hidden="true">
+      <button class="minimap" type="button" aria-label="在小地图定位画布" @click="minimapNavigate">
         <b v-for="node in diagram.nodes" :key="node.task.taskId" :class="{current:node.task.taskId === selectedId}" :style="mapRect(96+node.x*zoom,72+node.y*zoom,nodeWidth*zoom,nodeHeight*zoom)"></b>
         <i :style="mapRect(frame.x,frame.y,frame.width,frame.height)"></i>
+      </button>
+      <view v-if="notice || graphNotice || portSource && connection.error" id="graph-notice" class="error" role="status">
+        {{ portSource && connection.error || graphNotice || notice }}
       </view>
       <view v-if="selectedEdge || portSource" class="edge-selection">
-        <span>{{ selectedEdge?.label || '请选择后续任务的左侧端口' }}</span>
+        <span>{{ selectedEdge?.label || connection.warning || (portTarget && !connection.error ? '松手或点击端口即可连接' : '请选择后续任务的左侧端口') }}</span>
         <button v-if="selectedEdge && editable && canReceive(selectedEdge.target)" class="danger" @click="remove">断开连线</button>
       </view>
     </view>
@@ -96,7 +99,7 @@
 
 <script>
 import { exampleLayout } from '@/services/example-projects.mjs'
-import { orderTaskLayers, taskLayers } from '@/services/task-network.mjs'
+import { acceptsDependencies, arrangeTaskPositions, checkDependency, orderTaskLayers, taskLayers } from '@/services/task-network.mjs'
 import { statusLabels, formatTime } from '@/services/project.js'
 import MemberAvatar from '@/components/member-avatar/member-avatar.vue'
 
@@ -161,7 +164,7 @@ function arrangeAround(id, position, neighbors) {
     }
   }
   for (const node of displaced) {
-    const slot = positionBeside(node, occupied)
+    const slot = positionBeside(node, occupied) || { x: node.x, y: Math.max(...occupied.map(item => item.y)) + nodeHeight + nodeSpacing }
     occupied.push(slot)
     positions[node.task.taskId] = slot
   }
@@ -182,6 +185,7 @@ export default {
     layoutKey: { type: String, default: '' },
     selectedId: { type: String, default: '' },
     manager: Boolean, paneOpen: Boolean,
+    notice: { type: String, default: '' },
     editable: { type: Boolean, default: false }
   },
   emits: ['toggle','create','select', 'open', 'connect', 'disconnect'],
@@ -189,7 +193,7 @@ export default {
     return {
       statusLabels, nodeWidth, nodeHeight, positions: {}, alignment: { x: null, y: null },
       tracing:false, frame:{x:0,y:0,width:0,height:0},
-      effect: 0, effects:[{id:'motion',name:'动态'},{id:'still',name:'静态'},{id:'off',name:'关闭'}],
+      effect: 0, graphNotice: '', portTarget: '', effects:[{id:'motion',name:'动态'},{id:'still',name:'静态'},{id:'off',name:'关闭'}],
       zoom: 1, chosenEdge: '', portSource: '', pointer: null, stopDrag: null, suppressClick: false,
       draggingId: '', layoutTarget: null, layoutFrame: 0, undoStack: [], redoStack: [],
       query: '', searchOpen: false, locatedId: '', snapEnabled: true, panning: false, saveStatus: 'auto'
@@ -217,7 +221,7 @@ export default {
     },
     matches() {
       const query = this.query.trim().toLocaleLowerCase()
-      return query ? this.tasks.filter(task => task.title.toLocaleLowerCase().includes(query)).slice(0, 8) : []
+      return query ? this.tasks.filter(task => (task.title + ' ' + (this.names[task.assigneeUid] || '')).toLocaleLowerCase().includes(query)).slice(0, 8) : []
     },
     saveLabel() {
       if (this.draggingId) return '正在调整布局'
@@ -238,7 +242,7 @@ export default {
         let position = this.positions[id]
         if (!position) {
           position = { x: inset + index * (nodeWidth + columnGap), y: inset + ((maxRows - column.length) / 2 + row) * stride }
-          if (occupied.some(other => overlaps(position, other))) position = positionBeside(position, occupied)
+          if (occupied.some(other => overlaps(position, other))) position = positionBeside(position, occupied) || { x: position.x, y: Math.max(...occupied.map(item => item.y)) + nodeHeight + nodeSpacing }
           occupied.push(position)
         }
         return { task: byId.get(id), ...position }
@@ -261,12 +265,20 @@ export default {
       }
     },
     selectedEdge() { return this.diagram.edges.find(edge => edge.id === this.chosenEdge) },
+    edgeEndpoints() {
+      return this.selectedEdge ? [this.selectedEdge.fromId, this.selectedEdge.target.taskId] : []
+    },
+    connection() {
+      return this.portSource && this.portTarget ? checkDependency(this.tasks, this.portSource, this.portTarget) : {}
+    },
     previewStyle() { return this.pointer && curve(...this.pointer) }
   },
   mounted() {
-    // #ifdef H5
     this.restoreLayout()
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) this.effect = 1
+    const effect = uni.getStorageSync('yx-canvas-effect')
+    if ([0, 1, 2].includes(effect)) this.effect = effect
+    // #ifdef H5
+    else if (matchMedia('(prefers-reduced-motion: reduce)').matches) this.effect = 1
     const viewport = this.element('viewport')
     if (typeof ResizeObserver !== 'undefined') {
       this.observer = new ResizeObserver(this.measure)
@@ -294,7 +306,7 @@ export default {
   },
   methods: {
     onBlank(event) {
-      if (this.editable && !event.target.closest('.edge,.node')) this.$emit('create')
+      if (this.editable && !this.suppressClick && !event.target.closest('.edge,.node')) this.$emit('create')
     },
     trace(task) { this.tracing = true; this.locate(task) },
     measure() {
@@ -314,25 +326,46 @@ export default {
       this.setZoom(this.zoom*Math.exp(-event.deltaY*.004), event.clientX-rect.left, event.clientY-rect.top)
     },
     shortDate(timestamp) { return Number.isFinite(timestamp) ? formatTime(timestamp).slice(5,10).replace('-', '/') : '未设截止' },
-    canReceive(task) {
-      return ['draft', 'ready', 'waiting', 'scheduled', 'pending_review', 'recheck', 'approved'].includes(task.status)
-    },
+    canReceive: acceptsDependencies,
     select(id) {
       if (this.suppressClick) return
+      this.clearConnection()
       this.chosenEdge = ''
       this.$emit('select', id)
     },
-    choose(edge) { this.chosenEdge = edge.id; this.portSource = ''; this.$emit('select', edge.target.taskId) },
+    open(id) {
+      if (!this.suppressClick && !this.draggingId) this.$emit('open', id)
+    },
+    choose(edge) {
+      this.clearConnection()
+      this.chosenEdge = edge.id
+      this.$emit('select', edge.target.taskId)
+    },
     remove() {
       const edge = this.selectedEdge
-      if (!edge) return
+      if (!edge || !this.editable) return
+      this.graphNotice = ''
       this.$emit('disconnect', edge.fromId, edge.target.taskId)
-      this.chosenEdge = ''
+    },
+    changeEffect(effect) {
+      this.effect = effect
+      uni.setStorageSync('yx-canvas-effect', effect)
+    },
+    minimapNavigate(event) {
+      const viewport = this.element('viewport')
+      const board = this.element('board')
+      const { currentTarget } = event
+      if (!viewport || !board || !currentTarget?.getBoundingClientRect) return
+      const rect = currentTarget.getBoundingClientRect()
+      const x = event.detail ? (event.clientX - rect.left) / rect.width : 0.5
+      const y = event.detail ? (event.clientY - rect.top) / rect.height : 0.5
+      this.centerView((x * viewport.scrollWidth - board.offsetLeft) / this.zoom,
+        (y * viewport.scrollHeight - board.offsetTop) / this.zoom)
     },
     element(name) { return this.$refs[name]?.$el || this.$refs[name] },
     focusSearch() {
-      // #ifdef H5
       this.searchOpen = true
+      // #ifdef H5
       this.$nextTick(() => this.element('graph')?.querySelector('.graph-search input')?.focus())
       // #endif
     },
@@ -363,59 +396,90 @@ export default {
     setZoom(value, anchorX, anchorY) {
       const viewport = this.element('viewport')
       const board = this.element('board')
-      if (!viewport || !board || this.stopDrag) return
+      if (this.stopDrag) return
+      const zoom = Math.max(0.35, Math.min(2, Math.round(value * 100) / 100))
+      if (!viewport?.scrollTo || !board) { this.zoom = zoom; return }
       anchorX ??= viewport.clientWidth / 2
       anchorY ??= viewport.clientHeight / 2
       const x = (viewport.scrollLeft + anchorX - board.offsetLeft) / this.zoom
       const y = (viewport.scrollTop + anchorY - board.offsetTop) / this.zoom
-      this.zoom = Math.max(0.35, Math.min(2, Math.round(value * 100) / 100))
+      this.zoom = zoom
       this.$nextTick(() => viewport.scrollTo(board.offsetLeft+x*this.zoom-anchorX, board.offsetTop+y*this.zoom-anchorY))
     },
     fit() {
       const viewport = this.element('viewport')
-      if (!viewport || this.stopDrag) return
+      if (this.stopDrag) return
+      if (!viewport?.clientWidth) { this.zoom = 1; return }
       this.zoom = Math.max(0.35, Math.min(1, (viewport.clientWidth - 48) / this.diagram.width, (viewport.clientHeight - 76) / this.diagram.height))
       this.$nextTick(() => this.centerView(this.diagram.width / 2, this.diagram.height / 2, false))
     },
     organize() {
+      if (this.stopDrag || !this.tasks.length) return
       // #ifdef H5
-      this.stopDrag?.()
       this.finishLayout()
-      if (Object.keys(this.positions).length) this.rememberLayout(this.positions)
-      this.storeLayout(null)
       // #endif
-      this.positions = {}
-      this.chosenEdge = ''
-      this.portSource = ''
-      this.locatedId = ''
-      this.$nextTick(this.fit)
+      try {
+        const positions = arrangeTaskPositions(this.tasks, {
+          width: nodeWidth, height: nodeHeight, columnStep: nodeWidth + columnGap, rowStep: nodeHeight + rowGap, margin: inset
+        })
+        this.rememberLayout(this.positions)
+        this.positions = Object.fromEntries(this.diagram.nodes.map(({ task, x, y }) => [task.taskId, { x, y }]))
+        this.storeLayout(positions)
+        this.clearConnection()
+        // #ifdef H5
+        this.animateLayout(positions, null, () => this.fit())
+        // #endif
+        // #ifndef H5
+        this.positions = positions
+        // #endif
+      } catch (error) { this.graphNotice = error.message }
     },
     undoLayout() {
       if (this.stopDrag || !this.undoStack.length) return
-      this.finishLayout()
+      this.finishLayout?.()
       this.redoStack.push(this.positions)
       this.positions = this.undoStack.pop()
       this.storeLayout(Object.keys(this.positions).length ? this.positions : null)
     },
     redoLayout() {
       if (this.stopDrag || !this.redoStack.length) return
-      this.finishLayout()
+      this.finishLayout?.()
       this.undoStack.push(this.positions)
       this.positions = this.redoStack.pop()
       this.storeLayout(Object.keys(this.positions).length ? this.positions : null)
     },
-    selectPort(id) { if (!this.suppressClick) { this.portSource = id; this.chosenEdge = '' } },
+    clearConnection() {
+      this.portSource = ''
+      this.portTarget = ''
+      this.pointer = null
+      this.graphNotice = ''
+    },
+    selectPort(id) {
+      if (this.suppressClick || !this.editable) return
+      this.clearConnection()
+      this.portSource = id
+      this.chosenEdge = ''
+    },
+    hoverPort(id) {
+      if (this.portSource && !this.stopDrag) this.portTarget = id
+    },
     finishPort(to) {
       if (this.suppressClick) return
-      if (this.portSource) this.$emit('connect', this.portSource, to)
-      this.portSource = ''
+      this.submitConnection(this.portSource, to)
     },
-    // #ifdef H5
+    submitConnection(from, to) {
+      if (!this.editable || !from || !to) return
+      const { error } = checkDependency(this.tasks, from, to)
+      if (error) { this.graphNotice = error; return }
+      this.clearConnection()
+      this.$emit('connect', from, to)
+    },
     restoreLayout() {
       if (!this.layoutKey) return
       try {
-        const saved = localStorage.getItem(layoutStoragePrefix + this.layoutKey)
-        if (saved === null) {
+        const key = layoutStoragePrefix + this.layoutKey
+        const saved = typeof localStorage === 'undefined' ? uni.getStorageSync(key) : localStorage.getItem(key)
+        if (!saved) {
           this.positions = exampleLayout(this.tasks)
           if (Object.keys(this.positions).length) this.saveStatus = 'example'
           return
@@ -437,9 +501,13 @@ export default {
       if (!this.layoutKey) { this.saveStatus = 'error'; return }
       try {
         const key = layoutStoragePrefix + this.layoutKey
-        if (positions) localStorage.setItem(key, JSON.stringify(positions))
-        else if (Object.keys(exampleLayout(this.tasks)).length) localStorage.setItem(key, '{}')
-        else localStorage.removeItem(key)
+        // An empty saved layout keeps automatic positioning for tasks with demo coordinates.
+        const value = positions ? JSON.stringify(positions) : Object.keys(exampleLayout(this.tasks)).length ? '{}' : ''
+        if (typeof localStorage !== 'undefined') {
+          if (value) localStorage.setItem(key, value)
+          else localStorage.removeItem(key)
+        } else if (value) uni.setStorageSync(key, value)
+        else uni.removeStorageSync(key)
         this.saveStatus = positions ? 'saved' : 'auto'
       } catch (_) {
         this.saveStatus = 'error'
@@ -449,6 +517,7 @@ export default {
       this.undoStack = [...this.undoStack.slice(-29), positions]
       this.redoStack = []
     },
+    // #ifdef H5
     onCanvasKey(event) {
       if (event.target.closest('.graph-search')) {
         if (event.key === 'Enter') this.locate(this.matches[0])
@@ -456,6 +525,7 @@ export default {
         return
       }
       if (event.target.closest('input,textarea,[contenteditable]')) return
+      if (event.key === 'Escape') { this.clearConnection(); this.chosenEdge = ''; return }
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.key.toLowerCase() !== 'z') return
       event.preventDefault()
       if (event.shiftKey) this.redoLayout()
@@ -463,6 +533,8 @@ export default {
     },
     beginPan(event) {
       const viewport = event.currentTarget
+      this.clearConnection()
+      this.chosenEdge = ''
       viewport.focus({ preventScroll: true })
       const { clientX, clientY, pointerId } = event
       const { scrollLeft, scrollTop } = viewport
@@ -493,11 +565,12 @@ export default {
       if (this.layoutTarget) this.positions = this.layoutTarget
       this.layoutTarget = null
     },
-    animateLayout(target, draggedId) {
+    animateLayout(target, draggedId, done) {
       this.layoutTarget = target
-      this.positions[draggedId] = target[draggedId]
+      if (draggedId) this.positions[draggedId] = target[draggedId]
       if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
         this.finishLayout()
+        if (done) this.$nextTick(done)
         return
       }
       if (this.layoutFrame) return
@@ -521,7 +594,10 @@ export default {
         }
         this.positions = next
         this.layoutFrame = pending ? requestAnimationFrame(frame) : 0
-        if (!pending) this.layoutTarget = null
+        if (!pending) {
+          this.layoutTarget = null
+          if (done) this.$nextTick(done)
+        }
       }
       this.layoutFrame = requestAnimationFrame(frame)
     },
@@ -541,6 +617,19 @@ export default {
       const node = nodes.find(item => item.task.taskId === id)
       if (!node) return
       const fromPort = handle.classList.contains('outbound')
+      const targetPort = (clientX, clientY) => {
+        const rect = board.getBoundingClientRect()
+        const x = (clientX - rect.left) / this.zoom
+        const y = (clientY - rect.top) / this.zoom
+        const radius = 17 / this.zoom
+        let closest = null
+        let minimum = radius
+        for (const candidate of nodes) {
+          const distance = Math.hypot(candidate.x - x, candidate.y + nodeHeight / 2 - y)
+          if (distance <= minimum) { closest = candidate; minimum = distance }
+        }
+        return { x, y, closest }
+      }
       const neighbors = fromPort ? [] : nodes.filter(item => item !== node)
       const { clientX, clientY, pointerId } = event
       const zoom = this.zoom
@@ -552,10 +641,11 @@ export default {
         if (!moved && Math.hypot(dx, dy) < 4) return
         moved = true
         if (fromPort) {
-          this.selectPort(id)
-          const x = node.x + nodeWidth
-          const y = node.y + nodeHeight / 2
-          this.pointer = [x, y, x + dx / zoom, y + dy / zoom]
+          if (this.portSource !== id) this.selectPort(id)
+          const { x, y, closest } = targetPort(next.clientX, next.clientY)
+          this.portTarget = closest?.task.taskId || ''
+          this.pointer = [node.x + nodeWidth, node.y + nodeHeight / 2, closest?.x ?? x,
+            closest ? closest.y + nodeHeight / 2 : y]
         } else {
           if (!this.draggingId) {
             this.draggingId = id
@@ -573,16 +663,24 @@ export default {
         window.removeEventListener('pointermove', pointerMove)
         window.removeEventListener('pointerup', pointerUp)
         window.removeEventListener('pointercancel', pointerCancel)
-        window.removeEventListener('blur', stop)
-        if (fromPort && moved) this.portSource = ''
+        window.removeEventListener('blur', cancel)
+        if (fromPort && moved) this.clearConnection()
         this.pointer = null
         this.alignment = { x: null, y: null }
         this.draggingId = ''
         this.stopDrag = null
       }
-      const pointerCancel = next => { if (next.pointerId === pointerId) stop() }
+      const cancel = () => {
+        stop()
+        if (!fromPort && moved) {
+          this.finishLayout()
+          this.positions = priorPositions
+        }
+      }
+      const pointerCancel = next => { if (next.pointerId === pointerId) cancel() }
       const pointerUp = next => {
         if (next.pointerId !== pointerId) return
+        const target = fromPort && moved ? targetPort(next.clientX, next.clientY).closest : null
         stop()
         if (!moved) return
         this.suppressClick = true
@@ -592,17 +690,13 @@ export default {
           this.storeLayout(this.layoutTarget || this.positions)
           return
         }
-        const element = document.elementFromPoint(next.clientX, next.clientY)
-        const target = element?.closest('[data-node]')
-        if (!board.contains(target)) return
-        const to = target.dataset.node
-        if (to !== id && this.tasks.some(task => task.taskId === to && this.canReceive(task))) this.$emit('connect', id, to)
+        if (target) this.submitConnection(id, target.task.taskId)
       }
-      this.stopDrag = stop
+      this.stopDrag = cancel
       window.addEventListener('pointermove', pointerMove)
       window.addEventListener('pointerup', pointerUp)
       window.addEventListener('pointercancel', pointerCancel)
-      window.addEventListener('blur', stop)
+      window.addEventListener('blur', cancel)
     },
     // #endif
   }
@@ -615,23 +709,26 @@ export default {
 .graph-button,.layout-actions button{border:0;background:transparent;color:var(--accent-strong);font-size:12px}
 .layout-actions{display:flex;gap:12px;align-items:center}
 .graph-search{position:relative;flex:1;min-width:130px}
-.graph-search input{height:34px;box-sizing:border-box;padding:0 10px;background:#f4faf6;border:1px solid #d4e5d9;border-radius:9px;font-size:12px;color:#254539}
-.graph-search:focus-within input{border-color:#58a77e}
-.graph-results{position:absolute;z-index:6;inset:calc(100% + 5px) 0 auto;padding:4px;background:#fff;border:1px solid #d4e5d9;border-radius:10px;box-shadow:0 12px 22px #25453920}
-.graph-result,.graph-no-result{display:block;margin:0;padding:6px 9px;text-align:left;font-size:12px;line-height:1.5;color:#254539}
+.graph-search input{height:34px;box-sizing:border-box;padding:0 10px;background:var(--raised);border:1px solid var(--line);border-radius:9px;font-size:12px;color:var(--ink)}
+.graph-search:focus-within input{border-color:var(--accent)}
+.graph-results{position:absolute;z-index:6;inset:calc(100% + 5px) 0 auto;padding:4px;background:var(--paper);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 22px #25453920}
+.graph-result,.graph-no-result{display:block;margin:0;padding:6px 9px;text-align:left;font-size:12px;line-height:1.5;color:var(--ink)}
 .graph-result{background:transparent}
-.graph-result:hover,.graph-result:focus-visible{background:#e6f4eb}
+.graph-result:hover,.graph-result:focus-visible{background:var(--soft)}
 .graph-result::after{border:0}
 
 .viewport{user-select:none}
+.node-body,.port{touch-action:none}
+.node-body{cursor:grab}
+.graph-stage uni-button.minimap{padding:0;margin:0}
 .scaled{position:relative;min-width:100%;min-height:100%}
 .board{position:absolute;left:96px;top:72px;transform-origin:top left}
 .alignment-guide{position:absolute;z-index:1;pointer-events:none}
-.alignment-guide.vertical{top:0;bottom:0;border-left:1px dashed #3fb97a}
-.alignment-guide.horizontal{left:0;right:0;border-top:1px dashed #3fb97a}
+.alignment-guide.vertical{top:0;bottom:0;border-left:1px dashed var(--accent)}
+.alignment-guide.horizontal{left:0;right:0;border-top:1px dashed var(--accent)}
 
 .node.located{outline:2px dashed var(--accent-line);outline-offset:5px}
 .node.dragging{z-index:5}
 .node.dragging .node-body{cursor:grabbing}
-.tracing .node:not(.on-path,:hover){opacity:.48}
+.tracing .node:not(.on-path,.edge-endpoint,:hover){opacity:.48}
 </style>

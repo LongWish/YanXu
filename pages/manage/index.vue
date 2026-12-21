@@ -18,12 +18,12 @@
           <h2 v-if="item.id === 'activity'">管理记录</h2>
           <button class="side-item" :disabled="busy" :class="{selected:tab === item.id}" :title="item.title" :aria-label="item.title" :aria-current="tab === item.id ? 'page' : 'false'" @click="tab = item.id">
             <i class="icon" :class="'icon-' + item.icon"></i><span>{{ item.id === 'delivery' && !manager ? '成果记录' : item.title }}</span>
-            <b v-if="item.id === 'delivery' && myReviews.length">{{ myReviews.length }}</b>
+            <b id="sidebar-review-count" v-if="item.id === 'delivery' && myReviews.length">{{ myReviews.length }}</b>
           </button>
         </template>
       </nav>
       <div class="sidebar-projects">
-        <button class="side-item projects-heading" title="切换项目" :aria-expanded="expanded" @click="sidebarCollapsed = false; expanded = !expanded">
+        <button class="side-item projects-heading" title="切换项目" :aria-expanded="expanded" @click="toggleProjectList">
           <i class="icon icon-project"></i><span>切换项目</span><strong>⌄</strong>
         </button>
         <div v-if="expanded" class="project-list">
@@ -35,10 +35,10 @@
       </div>
     </div>
     <div class="account">
-      <div class="sidebar-foot" role="button" tabindex="0" @click="goAccount" @keydown.enter="goAccount">
+      <button class="sidebar-foot" type="button" :aria-label="viewerUid ? '我的账户' : '登录'" :aria-current="tab === 'account' ? 'page' : null" @click="goAccount">
         <span class="avatar">{{ actorName[0] }}</span>
         <div><strong>{{ actorName }}</strong><span>{{ viewerUid ? '我的账户' : '点击登录' }}</span></div>
-      </div>
+      </button>
       <div v-if="viewerUid" class="account-pop" role="menu">
         <button class="account-item" role="menuitem" :disabled="busy" @click="join">加入项目</button>
         <button class="account-item" role="menuitem" :disabled="busy" @click="changePassword">修改密码</button>
@@ -46,27 +46,53 @@
       </div>
     </div>
   </aside>
-  <main>
+  <main class="workspace-main">
     <header class="workspace-header">
       <div class="workspace-location"><span>工作台</span><span>/</span><strong>{{ tabs.find(item => item.id === tab)?.title }}</strong>
-        <span v-if="project && !['personal','recycle','projects'].includes(tab)" class="role-label">{{ roleLabels[project.role] }}</span>
+        <span v-if="project && !['personal','recycle','projects','account','detail'].includes(tab)" class="role-label">{{ roleLabels[project.role] }}</span>
       </div>
       <div class="workspace-actions">
         <label class="theme-picker"><i></i>
           <picker :range="themes" range-key="name" :value="themeIndex" @change="themeIndex = Number($event.detail.value)">{{ themes[themeIndex].name }} ⌄</picker>
         </label>
         <button v-if="tab === 'overview'" class="secondary motion-toggle" :aria-pressed="motion" @click="motion = !motion"><i>≋</i> 背景动效</button>
-        <button v-if="owner && !['personal','projects','recycle'].includes(tab)" class="secondary" :disabled="busy" @click="editProject(true)">项目设置</button>
+        <button v-if="project && ['overview','plan','delivery'].includes(tab)" class="secondary" @click="tab = 'members'">项目成员</button>
+        <button v-if="owner && !['personal','projects','recycle','account','detail'].includes(tab)" class="secondary" :disabled="busy" @click="editProject(true)">项目设置</button>
       </div>
     </header>
-        <view v-if="failure" class="error" role="alert">{{ failure }}</view>
+        <view v-if="failure && !dialog" class="error" role="alert">{{ failure }}</view>
         <view v-if="busy && !project && tab !== 'recycle'" class="panel empty">正在读取项目…</view>
         <view v-else-if="!viewerUid" class="panel empty">
           <text class="heading">尚未登录</text>
           <text class="muted">请点击左下角头像登录，登录后即可管理项目。</text>
           <button class="plain primary" @click="goAccount">去登录</button>
         </view>
-        <personal-desk v-else-if="tab === 'personal'" :key="refreshId" :projects="projects" :actor="actorName" @join="join" @open="openTask" />
+        <personal-desk v-else-if="tab === 'personal'" :key="refreshId" :projects="projects" :actor="actorName" :uid="viewerUid"
+          @join="join" @open="openTask" @project="switchProject" @preferences="goAccount" />
+        <section v-else-if="tab === 'account'" class="account-view">
+          <div class="personal-heading"><div><h1>我的账户</h1><p class="muted">{{ actorName }}</p></div></div>
+          <section class="single-panel account-settings">
+            <div class="panel-heading"><h2>新项目默认工作流</h2></div>
+            <p class="muted small">创建新项目时预填，可在各项目中单独调整。</p>
+            <label class="label">工作流预设</label>
+            <picker :range="workflowPresets" range-key="title" :value="preferenceIndex" :disabled="preferenceLoading || busy || !preferenceReady" @change="selectPreference">
+              <view class="plain">{{ workflowPresets[preferenceIndex].title }} ⌄</view>
+            </picker>
+            <workflow-options v-model="preference" project-level :personal="preference.preset === 'personal'" :disabled="preferenceLoading || busy || !preferenceReady" />
+            <button v-if="preferenceReady" class="primary" :disabled="busy" @click="savePreference">保存默认工作流</button>
+            <button v-else-if="!preferenceLoading" class="secondary" @click="readPreference">重新读取</button>
+            <p v-else class="muted small" role="status">正在读取默认设置…</p>
+          </section>
+          <div class="account-actions">
+            <button class="secondary" :disabled="busy" @click="changePassword">修改密码</button>
+            <button class="secondary" :disabled="busy" @click="signOut">退出登录</button>
+          </div>
+        </section>
+        <section v-else-if="tab === 'detail' && detailId" class="detail-view">
+          <button class="secondary" type="button" @click="backFromTask">← {{ detailBackTitle }}</button>
+          <task-detail :key="detailId" :id="detailId" :requested-version="detailVersion" :uid="viewerUid"
+            @open="openTask" @changed="updateTaskViews" />
+        </section>
         <section class="single-panel" v-else-if="tab === 'projects'">
           <div class="panel-heading"><h2>我的项目</h2><button class="secondary" @click="join">邀请码加入</button></div>
           <section v-for="group in projectGroups" :key="group.name" class="section">
@@ -126,7 +152,7 @@
             <div class="attention-group-heading"><h3>{{ group.title }}</h3><span>{{ group.items.length }} 项</span></div>
             <ul class="attention-rows">
               <li v-for="item in group.items.slice(0,3)" :key="item.taskId">
-                <button class="attention-row" @click="group.trace ? traceTask(item) : openTask(item.taskId)">
+                <button class="attention-row" @click="group.trace ? traceTask(item) : openDelivery(item.taskId)">
                   <span><strong>{{ item.title }}</strong><small>{{ names[item.assigneeUid] }} · {{ statusLabels[item.status] }}</small></span>
                   <span class="attention-action">{{ group.trace ? '查看依赖' : '查看任务' }} <i>→</i></span>
                 </button>
@@ -143,7 +169,7 @@
       </section>
           <view v-else-if="tab === 'plan'" class="plan" :class="{'details-expanded': taskPaneOpen}">
             <plan-graph ref="workGraph" :key="layoutKey || project.projectId" :layout-key="layoutKey" :tasks="orderedTasks" :names="names" :avatars="avatars" :selected-id="selectedId" :editable="manager && !busy" @create="editTask(null)"
-              @select="inspectTask" @open="openTask" @connect="connect" @disconnect="disconnect"
+              @select="inspectTask" @open="openTask" @connect="connect" @disconnect="disconnect" :notice="dependencyNotice"
               :pane-open="taskPaneOpen" :manager="manager" @toggle="taskPaneOpen = !taskPaneOpen" />
             <view v-if="taskPaneOpen" class="task-pane" aria-label="任务面板">
               <view class="pane-toolbar">
@@ -160,6 +186,9 @@
                   <button class="text-button" @click="onlyMine = !onlyMine">{{ onlyMine ? '仅我的任务' : '项目全部' }} ⇄</button>
                   <button v-if="taskDate" class="text-button" @click="taskDate = ''">清除日期</button>
                   <button v-if="manager" class="text-button" @click="batchMode = !batchMode; checked = []">{{ batchMode ? '取消多选' : '多选撤回' }}</button>
+                  <picker v-if="manager && batchMode" :range="batchActions" range-key="label" :value="batchActionIndex" :disabled="busy" @change="batchActionIndex = Number($event.detail.value); checked = []">
+                    <view class="plain filter-control">{{ batchActions[batchActionIndex].label }} ⌄</view>
+                  </picker>
                 </view>
                 <p v-if="!visibleTasks.length" class="empty">没有匹配的任务。</p>
                 <div v-for="(item,index) in visibleTasks" :key="item.taskId" class="index-entry">
@@ -184,11 +213,15 @@
                   <view class="fact-person"><member-avatar :src="avatars[selected.assigneeUid]" :name="names[selected.assigneeUid]" :size="20" :role="roles[selected.assigneeUid]" /><text>{{ names[selected.assigneeUid] || '待分配' }}</text></view>
                   <text>计划开始</text><text>{{ selected.plannedStartAt ? formatTime(selected.plannedStartAt) : '前置通过后' }}</text>
                   <text>截止时间</text><text>{{ selected.dueAt ? formatTime(selected.dueAt) : '未设置' }}</text>
-                  <text>审核人</text>
-                  <view class="fact-reviewers">
-                    <avatar-stack v-if="reviewerMembers(selected).length" :members="reviewerMembers(selected)" :max="4" :size="20" />
-                    <text>{{ reviewerText(selected) }}</text>
-                  </view>
+                  <text>开工方式</text><text>{{ selected.startMode === 'automatic' ? '满足条件自动开工' : '执行人手动开工' }}</text>
+                  <text>审核方式</text><text>{{ selected.reviewMode === 'executor' ? '提交即完成' : '人工审核' }}</text>
+                  <template v-if="selected.reviewMode !== 'executor'">
+                    <text>审核人</text>
+                    <view class="fact-reviewers">
+                      <avatar-stack v-if="reviewerMembers(selected).length" :members="reviewerMembers(selected)" :max="4" :size="20" />
+                      <text>{{ reviewerText(selected) }}</text>
+                    </view>
+                  </template>
                 </view>
                 <view class="subsection"><text class="section-title">交付物与验收</text><text class="muted">{{ selected.deliverable || '未设置交付物' }}</text><text class="muted">{{ selected.acceptanceCriteria || '未设置验收要求' }}</text></view>
                 <view class="subsection">
@@ -207,10 +240,10 @@
                   <template v-if="manager">
                   <button class="plain" :disabled="busy" @click="editTask(selected)">{{ selected.status === 'approved' ? '推进方式' : '编辑任务' }}</button>
                   <button v-if="selected.status === 'draft'" class="plain primary" :disabled="busy" @click="publish(selected)">发布任务</button>
-                  <button v-else class="plain primary" @click="tab = 'delivery'">成果与审核</button>
+                  <button v-else class="plain primary" @click="openDelivery(selected.taskId)">成果与审核</button>
                   <button v-if="selected.status === 'approved'" class="plain" :disabled="busy" @click="openRisk(selected, 'revoke_acceptance')">撤回验收</button>
                   <button v-if="reviewStates.includes(selected.status)" class="plain" :disabled="busy" @click="openRisk(selected, 'update_review_basis')">调整验收依据</button>
-                  <button v-if="selected.status !== 'draft'" class="plain" :disabled="busy" @click="removeTask">删除任务</button>
+                  <button class="plain" :disabled="busy" @click="removeTask">删除任务</button>
                   <button v-if="['waiting', 'scheduled', 'ready'].includes(selected.status)" class="plain" :disabled="busy" @click="withdrawPublication">撤回派发</button>
                   </template>
                 </view>
@@ -221,33 +254,19 @@
           </view>
 
           <section v-else-if="tab === 'delivery'" class="single-panel">
-            <h2>{{ manager ? '成果与审核' : '成果记录' }}</h2>
+            <div class="panel-heading"><h2>{{ manager ? '成果与审核' : '成果记录' }}</h2></div>
             <div v-if="delivery" :class="{'delivery-layout':manager}">
-              <aside v-if="manager" class="review-queue">
+              <aside v-if="manager" class="review-queue" aria-label="待我审核">
                 <h3>待我审核 <span>{{ myReviews.length }}</span></h3>
-                <button v-for="item in myReviews" :key="item.taskId" :aria-current="delivery.taskId === item.taskId ? 'true':'false'" @click="selectedId = item.taskId">
+                <button v-for="item in myReviews" :key="item.taskId" :aria-current="delivery.taskId === item.taskId ? 'true':'false'" @click="openDelivery(item.taskId, item.submission?.submissionId)">
                   <strong>{{ item.title }}</strong><span><span class="tag" :class="item.status">{{ statusLabels[item.status] }}</span><small>{{ names[item.assigneeUid] }}</small></span>
                 </button>
                 <p v-if="!myReviews.length" class="muted small">当前没有可由你处理的审核。</p>
               </aside>
               <section class="delivery-content">
-                <div class="delivery-controls"><label>任务 <picker :range="published" range-key="title" :value="published.indexOf(delivery)" @change="selectedId = published[$event.detail.value].taskId">{{ delivery.title }} ⌄</picker></label></div>
-                <div class="record">
-                  <div class="detail-title"><h3>{{ delivery.title }}</h3><span class="tag" :class="delivery.status">{{ statusLabels[delivery.status] }}</span></div>
-                  <dl class="facts">
-                    <dt>执行人</dt><dd>{{ names[delivery.assigneeUid] }}</dd>
-                    <dt>截止时间</dt><dd>{{ formatTime(delivery.dueAt) }}</dd>
-                    <dt>交付物</dt><dd>{{ delivery.deliverable }}</dd>
-                    <dt>验收要求</dt><dd>{{ delivery.acceptanceCriteria }}</dd>
-                  </dl>
-                  <button class="primary" @click="openTask(delivery.taskId)">{{ myReviews.some(item => item.taskId === delivery.taskId) ? '打开版本并审核' : '打开任务详情' }}</button>
-                </div>
-                <h3>成果历史（{{ versions.length }} 版）</h3>
-                <button v-for="item in versions" :key="item.submissionId" class="attention-row" @click="openTask(delivery.taskId,item.submissionId)">
-                  <span><strong>第 {{ item.versionNo }} 版 · {{ names[item.submittedBy] }} · {{ formatTime(item.submittedAt) }}</strong>
-                  <small>{{ item.summary }}</small><small v-if="item.reviewComment">{{ item.reviewComment }}</small></span>
-                  <span class="attention-action">查看版本 →</span>
-                </button>
+                <div class="delivery-controls"><label>任务 <picker :range="published" range-key="title" :value="published.indexOf(delivery)" @change="openDelivery(published[$event.detail.value].taskId)">{{ delivery.title }} ⌄</picker></label></div>
+                <task-detail :key="delivery.taskId" :id="delivery.taskId" :requested-version="deliveryVersion" :uid="viewerUid" embedded
+                  @open="openTask" @changed="updateTaskViews" />
               </section>
             </div>
             <p v-else class="empty">当前没有可查看的任务。</p>
@@ -278,7 +297,7 @@
           </view>
 
           <view v-else-if="tab === 'activity'" class="single-panel">
-            <div class="panel-heading"><h2>操作记录</h2><div class="actions"><button class="secondary" @click="unread = !unread">{{ unread ? '显示全部' : '只看未读' }}</button><button class="secondary" :disabled="busy" @click="refreshTab">刷新</button></div></div><p class="muted">仅显示本项目发给我的站内通知</p>
+            <div class="panel-heading"><h2>项目动态</h2><div class="actions"><button class="secondary" @click="unread = !unread">{{ unread ? '显示全部' : '只看未读' }}</button><button class="secondary" :disabled="busy" @click="refreshTab">刷新</button></div></div><p class="muted">本项目发给我的通知</p>
             <button class="personal-row" v-for="item in messages" :key="item.notificationId" @click="readMessage(item)">
               <strong>{{ item.taskTitle || item.projectName }}</strong><span>{{ notificationLabels[item.type] || '任务动态' }}</span>
               <small>{{ formatTime(item.createdAt) }} {{ item.readAt ? '' : ' · 未读' }}</small>
@@ -291,18 +310,18 @@
             <view v-for="item in deletedProjects" :key="item.projectId" class="record between">
               <view><text class="task-name">{{ item.name }}</text><text class="hint">删除于 {{ formatTime(item.deletedAt) }} · 恢复期至 {{ formatTime(item.restoreUntil) }}</text></view>
               <view class="toolbar">
-                <button v-if="!item.purgeJobId" class="plain" :disabled="busy" @click="restoreProject(item)">恢复</button>
-                <button v-else class="plain" :disabled="busy" @click="readDeletionJob(item.purgeJobId)">清理进度</button>
+                <button v-if="!item.purgeJobId && !purgeDue(item)" class="plain" :disabled="busy" @click="restoreProject(item)">恢复</button>
+                <button v-else-if="item.purgeJobId" class="plain" :disabled="busy" @click="readDeletionJob(item.purgeJobId)">清理进度</button>
                 <button v-if="!item.purgeJobId && purgeDue(item)" class="plain" :disabled="busy" @click="confirmPurge('project', item)">永久删除</button>
               </view>
             </view>
             <text v-if="!deletedProjects.length" class="hint">没有已删除的项目。</text>
             <text class="label">已删除的任务</text>
             <view v-for="item in deletedTasks" :key="item.taskId" class="record between">
-              <view><text class="task-name">{{ item.title }}</text><text class="hint">删除于 {{ formatTime(item.deletedAt) }} · 原状态 {{ statusLabels[item.status] || item.status }}</text></view>
+              <view><text class="task-name">{{ item.title }}</text><text class="hint">删除于 {{ formatTime(item.deletedAt) }} · 恢复期至 {{ formatTime(item.restoreUntil) }} · 原状态 {{ statusLabels[item.status] || item.status }}</text></view>
               <view class="toolbar">
-                <button v-if="!item.purgeJobId" class="plain" :disabled="busy" @click="restoreTask(item)">恢复</button>
-                <button v-else class="plain" :disabled="busy" @click="readDeletionJob(item.purgeJobId)">清理进度</button>
+                <button v-if="!item.purgeJobId && !purgeDue(item)" class="plain" :disabled="busy" @click="openRestoreTask(item)">恢复</button>
+                <button v-else-if="item.purgeJobId" class="plain" :disabled="busy" @click="readDeletionJob(item.purgeJobId)">清理进度</button>
                 <button v-if="owner && !item.purgeJobId && purgeDue(item)" class="plain" :disabled="busy" @click="confirmPurge('task', item)">永久删除</button>
               </view>
             </view>
@@ -369,6 +388,7 @@
           </view>
         </template>
         <template v-else-if="dialog.kind === 'risk'">
+          <p v-if="dialog.batch" class="hint">{{ dialog.batch.index }} / {{ dialog.batch.total }} · {{ taskNames[dialog.id] }}</p>
           <template v-if="dialog.action === 'update_review_basis' && !dialog.graphOnly">
             <text class="label">交付物</text><textarea class="input" v-model="dialog.deliverable" maxlength="4000" @input="dialog.preview = null" />
             <text class="label">验收要求</text><textarea class="input" v-model="dialog.acceptanceCriteria" maxlength="4000" @input="dialog.preview = null" />
@@ -395,15 +415,34 @@
           <picker :range="handoffChoices" range-key="nickname" @change="dialog.assigneeUid = handoffChoices[$event.detail.value].uid"><view class="input">{{ names[dialog.assigneeUid] || '请选择' }}</view></picker>
           <view class="toolbar dialog-actions"><button class="plain primary" :disabled="busy || !dialog.assigneeUid" @click="saveHandoff">确认交接</button></view>
         </template>
+        <template v-else-if="dialog.kind === 'restore-task'">
+          <p class="hint">任务会恢复到工作网络。原前置任务须仍可用。</p>
+          <template v-if="dialog.reconnectOptions.length">
+            <text class="label">重新连接可用的后续任务（选填）</text>
+            <checkbox-group @change="dialog.reconnect = $event.detail.value">
+              <label v-for="task in dialog.reconnectOptions" :key="task.taskId" class="check">
+                <checkbox :value="task.taskId" :checked="dialog.reconnect.includes(task.taskId)" :disabled="busy" />{{ task.title }}
+              </label>
+            </checkbox-group>
+          </template>
+          <p v-if="dialog.missingLinks" class="hint">另有 {{ dialog.missingLinks }} 条原后续依赖因任务状态或权限无法恢复。</p>
+          <template v-if="dialog.adjustable">
+            <text class="label">恢复时调整执行人（选填）</text>
+            <picker :range="restoreMemberChoices" range-key="nickname" :disabled="busy" @change="dialog.assigneeUid = restoreMemberChoices[$event.detail.value].uid">
+              <view class="input">{{ names[dialog.assigneeUid] || '沿用原执行人' }} ⌄</view>
+            </picker>
+            <text class="label">恢复时调整截止时间（选填，北京时间）</text>
+            <input class="input" v-model="dialog.dueAt" placeholder="YYYY-MM-DD HH:mm" :disabled="busy" />
+          </template>
+          <view class="toolbar dialog-actions"><button class="plain primary" :disabled="busy" @click="restoreTask">确认恢复</button></view>
+        </template>
         <template v-else-if="dialog.kind === 'password'">
-          <text v-if="failure" class="error">{{ failure }}</text>
           <text class="label">旧密码</text><input class="input" type="password" v-model="dialog.oldPassword" maxlength="20" placeholder="请输入旧密码" />
           <text class="label">新密码</text><input class="input" type="password" v-model="dialog.newPassword" maxlength="20" placeholder="6–20 位" />
           <text class="label">确认新密码</text><input class="input" type="password" v-model="dialog.newPassword2" maxlength="20" placeholder="再次输入新密码" />
           <view class="toolbar dialog-actions"><button class="plain primary" :disabled="busy" @click="submitPassword">确认修改</button></view>
         </template>
         <template v-else-if="dialog.kind === 'invite'">
-          <text v-if="failure" class="error">{{ failure }}</text>
           <text class="label">邀请码</text><input class="input" v-model="dialog.code" maxlength="64" placeholder="填写邀请码" @confirm="submitInvite" />
           <view class="toolbar dialog-actions"><button class="plain primary" :disabled="busy" @click="submitInvite">加入项目</button></view>
         </template>
@@ -415,13 +454,15 @@
 <script>
 import '@/styles/workbench.css'
 import PersonalDesk from './personal.vue'
+import TaskDetail from '@/components/task-detail/task-detail.vue'
 import WorkflowOptions from '@/components/workflow-options/workflow-options.vue'
 import PlanGraph from '@/components/plan-graph/plan-graph.vue'
 import MemberAvatar from '@/components/member-avatar/member-avatar.vue'
 import AvatarStack from '@/components/member-avatar/avatar-stack.vue'
-import { dateParts, notificationLabels, callProject, listAll, requestId, statusLabels, roleLabels, formatTime, taskUrl, memberDirectory, workflowPresets, workflowSettings } from '@/services/project.js'
+import { dateParts, notificationLabels, callProject, listAll, requestId, statusLabels, roleLabels, formatTime, memberDirectory, workflowPresets, workflowSettings } from '@/services/project.js'
 import { formatDependencyError } from '@/services/task-network.mjs'
-import { mutations } from '@/uni_modules/uni-id-pages/common/store.js'
+import { mutations, store } from '@/uni_modules/uni-id-pages/common/store.js'
+import routes from '@/pages.json'
 
 const editablePlan = ['draft', 'waiting', 'ready', 'scheduled']
 const reviewStates = ['pending_review', 'recheck', 'approved']
@@ -441,20 +482,24 @@ function valuesBy(items, key, value) {
 }
 
 export default {
-  components: { PersonalDesk, PlanGraph, MemberAvatar, AvatarStack, WorkflowOptions },
+  components: { PersonalDesk, TaskDetail, PlanGraph, MemberAvatar, AvatarStack, WorkflowOptions },
   data() {
     return {
       tabs: [
         {id:'personal', title:'个人工作台', icon:'personal'}, {id:'overview', title:'项目概览', icon:'overview'},
         {id:'plan', title:'工作网络', icon:'plan'}, {id:'delivery', title:'成果与审核', icon:'review'},
-        {id:'members', title:'项目成员', extra:true}, {id:'projects', title:'我的项目', extra:true}, {id:'activity', title:'操作记录', icon:'log'},
+        {id:'account', title:'我的账户', extra:true}, {id:'detail', title:'任务详情', extra:true},
+        {id:'members', title:'项目成员', extra:true}, {id:'projects', title:'我的项目', extra:true}, {id:'activity', title:'项目动态', icon:'log'},
         {id:'recycle', title:'最近删除', icon:'trash'}
       ],
       themes: [{id:'mint',name:'薄荷水波'}, {id:'amber',name:'琥珀风场'}, {id:'space',name:'深空轨道'}],
       themeIndex: [0,1,2].includes(uni.getStorageSync('yx-theme')) ? uni.getStorageSync('yx-theme') : 0,
       motion: uni.getStorageSync('yx-motion') !== false, light: {}, expanded: true, refreshId: 0,
-      activity: [], notificationLabels, unread:false, versions:[], metrics:{}, versionRequest:0,
-      taskDate:'', onlyMine:false, localOrder:[], checked:[], batchMode:false,
+      activity: [], notificationLabels, unread:false, metrics:{},
+      detailId:'', detailVersion:'', detailBack:'personal', deliveryVersion:'', dependencyNotice:'',
+      preference:workflowSettings(), preferenceReady:false, preferenceLoading:false,
+      taskDate:'', onlyMine:false, localOrder:[], checked:[], batchMode:false, batchActionIndex:0,
+      batchActions:[{ id:'withdraw_publication', label:'撤回派发' }, { id:'revoke_acceptance', label:'撤回验收' }],
       policies: [{ id: 'preserve', title: '一级 · 保留原通过结果' }, { id: 'automatic', title: '二级 · 受影响成果进入复核' }, { id: 'owner_confirmation', title: '三级 · 组长确认后进入复核' }],
       projects: [], project: null, tasks: [], reviews: [], members: [], formerMembers: [], progress: null, invite: null,
       deletedProjects: [], deletedTasks: [], purgeJob: null,
@@ -472,12 +517,18 @@ export default {
     myReviews() { return this.reviews.filter(row => row.canReview) },
     published() { return this.tasks.filter(task => task.status !== 'draft') },
     delivery() { return this.published.find(row => row.taskId === this.selectedId) || this.published[0] },
-    versionTask() { return this.tab === 'delivery' ? this.delivery?.taskId : null },
+    detailBackTitle() { return this.tabs.find(item => item.id === this.detailBack)?.title || '工作台' },
+    preferenceIndex() { return Math.max(0, this.workflowPresets.findIndex(item => item.id === this.preference.preset)) },
+    batchAction() { return this.batchActions[this.batchActionIndex].id },
     projectGroups() {
       return ['我创建的','我加入的'].map((name,i) => ({name, items:this.projects.filter(item => (item.createdBy === this.viewerUid) === (i === 0))}))
     },
     manager() { return ['owner','admin'].includes(this.project?.role) },
-    actorName() { return this.me?.nickname || (this.viewerUid ? '我的账户' : '登录') },
+    actorName() {
+      if (!this.viewerUid) return '登录'
+      const info = store.userInfo?._id === this.viewerUid ? store.userInfo : {}
+      return info.nickname || info.username || this.me?.nickname || '我的账户'
+    },
     attention() {
       return [
         {title:'待审核 / 复核', items:this.reviews, index:1},
@@ -517,6 +568,7 @@ export default {
     taskOptions() { return this.tasks.filter(task => task.taskId !== this.dialog?.id) },
     memberChoices() { return [{ uid: '', nickname: '暂未分配' }, ...this.members] },
     reviewerChoices() { return this.members.filter(member => member.uid !== this.dialog?.assigneeUid && ['owner', 'admin'].includes(member.role)) },
+    restoreMemberChoices() { return [{ uid: '', nickname: '沿用原执行人' }, ...this.members] },
     handoffChoices() { return this.members.filter(member => member.uid !== this.selected?.assigneeUid) },
     policyIndex() { return Math.max(0, this.policies.findIndex(item => item.id === this.dialog?.policy)) },
     personalProject() { return this.project?.workflow?.preset === 'personal' },
@@ -526,7 +578,6 @@ export default {
     workflowIndex() { return Math.max(0, this.availableWorkflows.findIndex(item => item.id === this.dialog?.workflow?.preset)) }
   },
   watch: {
-    versionTask() { this.readVersions() },
     themeIndex(value) { uni.setStorageSync('yx-theme', value); this.syncTheme() },
     motion(value) { uni.setStorageSync('yx-motion', value) },
     tab() { if (!this.busy) this.refreshTab() }
@@ -536,7 +587,8 @@ export default {
     window.addEventListener('keydown', this.shortcut)
     this.observePickerPopups()
     // #endif
-    const uid = uniCloud.getCurrentUserInfo().uid || ''
+    const { uid: accountId, tokenExpired } = uniCloud.getCurrentUserInfo()
+    const uid = tokenExpired > Date.now() ? accountId || '' : ''
     if (this.viewerUid && uid !== this.viewerUid) Object.assign(this.$data, this.$options.data())
     this.viewerUid = uid
     this.syncTheme()
@@ -578,15 +630,6 @@ export default {
         }
       })
       // #endif
-    },
-    async readVersions() {
-      const id = ++this.versionRequest
-      this.versions = []
-      if (!this.versionTask) return
-      try {
-        const rows = await listAll('listSubmissions', {taskId:this.versionTask})
-        if (id === this.versionRequest) this.versions = rows
-      } catch (error) { if (id === this.versionRequest) this.failure = error.message }
     },
     today() { return dateParts().date },
     memberTodo(uid) {
@@ -647,7 +690,8 @@ export default {
       // #endif
     },
     shortcut(event) {
-      if (this.busy || this.dialog || !this.project || event.target.closest('input,textarea,select,[contenteditable]')) return
+      if (event.key === 'Escape' && this.dialog) { this.close(); return }
+      if (this.busy || this.dialog || !this.project || event.target.closest?.('input,textarea,select,[contenteditable]')) return
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         this.focusTaskSearch()
@@ -683,11 +727,13 @@ export default {
       this.taskPaneView = 'list'
     },
     traceTask(item) {
+      this.selectedId = item.taskId
       this.tab = 'plan'
       this.$nextTick(() => this.$refs.workGraph?.trace(item))
     },
     refreshTab() {
       if (!this.viewerUid) return
+      if (this.tab === 'account' && !this.preferenceReady) return this.readPreference()
       if (this.tab === 'recycle') return this.loadRecycle()
       if (this.tab === 'projects') {
         this.metrics = {}
@@ -724,7 +770,28 @@ export default {
       this.tab = 'plan'
       this.$nextTick(() => this.$refs.workGraph?.focusSearch())
     },
-    openTask(id, version) { uni.navigateTo({ url: taskUrl(id, version) }) },
+    openTask(id, version = '') {
+      if (!id) return
+      if (this.tab !== 'detail') this.detailBack = this.tab
+      this.detailId = id
+      this.detailVersion = version
+      this.tab = 'detail'
+    },
+    backFromTask() {
+      this.tab = this.detailBack
+      this.detailId = ''
+      this.detailVersion = ''
+    },
+    openDelivery(taskId, version = '') {
+      if (!taskId) return
+      this.selectedId = taskId
+      this.deliveryVersion = version
+      this.tab = 'delivery'
+    },
+    updateTaskViews(projectId) {
+      this.refreshId++
+      if (projectId === this.project?.projectId) return this.run(() => this.readProject(projectId))
+    },
     memberCount(uid, status) { return this.progress?.byAssignee?.find(item => item.uid === uid)?.counts?.[status] || 0 },
     reviewerText(task) { return (task.reviewerUids || (task.reviewerUid ? [task.reviewerUid] : [])).map(id => this.names[id] || '项目成员').join('、') || '组长或管理员，提交人回避' },
     reviewerMembers(task) {
@@ -751,10 +818,54 @@ export default {
         else { this.project = null; this.selectedId = ''; this.tasks = []; this.members = []; this.reviews = [] }
       }).then(() => {
         if (this.project) this.refreshId++
-        return this.tab === 'delivery' ? this.readVersions() : this.refreshTab()
+        return this.refreshTab()
       })
     },
-    goAccount() { uni.navigateTo({ url: '/pages/account/index' }) },
+    goAccount() {
+      if (!this.viewerUid) return uni.navigateTo({ url: '/' + routes.uniIdRouter.loginPage })
+      this.tab = 'account'
+    },
+    async readPreference() {
+      if (!this.viewerUid || this.preferenceLoading) return
+      const uid = this.viewerUid
+      this.preferenceLoading = true
+      this.failure = ''
+      try {
+        const { workflow } = await callProject('getWorkflowPreferences')
+        if (uid !== this.viewerUid) return
+        this.preference = workflowSettings(workflow)
+        this.preferenceReady = true
+      } catch (error) {
+        if (uid === this.viewerUid) this.failure = error.message
+      } finally {
+        if (uid === this.viewerUid) this.preferenceLoading = false
+      }
+    },
+    selectPreference(event) {
+      const preset = this.workflowPresets[Number(event.detail.value)]?.id
+      if (preset) this.preference = workflowSettings({ preset })
+    },
+    savePreference() {
+      return this.run(async () => {
+        const { workflow } = await callProject('setWorkflowPreferences', { workflow: this.preference })
+        this.preference = workflowSettings(workflow)
+        uni.showToast({ title: '已保存', icon: 'success' })
+      })
+    },
+    toggleProjectList() {
+      if (this.sidebarCollapsed) {
+        this.sidebarCollapsed = false
+        this.expanded = true
+        return
+      }
+      // #ifdef H5
+      if (matchMedia('(max-width:760px)').matches) {
+        this.tab = 'projects'
+        return
+      }
+      // #endif
+      this.expanded = !this.expanded
+    },
     switchProject(projectId) {
       return this.run(async () => {
         this.dialog = null
@@ -763,6 +874,8 @@ export default {
         this.taskPaneOpen = false
         this.taskQuery = ''
         this.taskFilterIndex = 0
+        this.deliveryVersion = ''
+        this.dependencyNotice = ''
       })
     },
     async readProject(projectId) {
@@ -772,7 +885,7 @@ export default {
       if (changed) {
         this.invite = null
         this.taskDate = ''; this.onlyMine = false
-        this.checked = []; this.batchMode = false
+        this.checked = []; this.batchMode = false; this.batchActionIndex = 0
       }
       const query = { projectId }
       const [members, tasks, reviews, progress] = await Promise.all([
@@ -910,8 +1023,9 @@ export default {
     connect(from, to) { this.changeDependencies(from, to, true) },
     disconnect(from, to) { this.changeDependencies(from, to, false) },
     changeDependencies(from, to, adding) {
-      if (this.busy) return
+      if (this.busy || !this.manager) return
       this.failure = ''
+      this.dependencyNotice = ''
       const item = this.tasks.find(task => task.taskId === to)
       if (!item || from === to) { this.failure = '任务不能依赖自身'; return }
       const old = item.prerequisiteIds || []
@@ -922,15 +1036,23 @@ export default {
         return
       }
       return this.run(async () => {
-        await callProject('updateTaskPlan', { taskId: to, version: item.version, changes: { prerequisiteIds } })
-        await this.readProject(this.project.projectId)
+        const projectId = this.project.projectId
+        try {
+          await callProject('updateTaskPlan', { taskId: to, version: item.version, changes: { prerequisiteIds } })
+          await this.readProject(projectId)
+        } catch (error) {
+          this.dependencyNotice = formatDependencyError(error, this.taskNames)
+          if (['VERSION_CONFLICT', 'TASK_LOCKED', 'DEPENDENCY_CYCLE'].includes(error.code)) {
+            try { await this.readProject(projectId) } catch (_) { /* Preserve the cloud operation's reason. */ }
+          }
+        }
       })
     },
-    openRisk(task, action, dependencies) {
+    openRisk(task, action, dependencies, batch = null) {
       this.failure = ''
       const existing = [...(task.prerequisiteIds || [])]
       this.dialog = { kind: 'risk', title: action === 'revoke_acceptance' ? '撤回验收' : '调整验收依据', id: task.taskId,
-        action, reason: '', deliverable: task.deliverable, acceptanceCriteria: task.acceptanceCriteria,
+        action, batch, reason: batch?.reason || '', deliverable: task.deliverable, acceptanceCriteria: task.acceptanceCriteria,
         prerequisiteIds: dependencies ?? existing, graphOnly: Boolean(dependencies),
         graphSummary: '保存后的前置任务：' + ((dependencies || []).map(id => this.taskNames[id] || id).join('、') || '无'), preview: null }
     },
@@ -952,11 +1074,24 @@ export default {
     },
     confirmRisk() {
       return this.run(async () => {
-        const { revision, confirmation } = this.dialog.preview
+        const { preview: { revision, confirmation }, batch, reason } = this.dialog
         try { await callProject('confirmReviewChange', { ...this.riskPayload(), revision, confirmation }) }
         catch (error) { this.dialog.preview = null; throw error }
         this.dialog = null
         await this.readProject(this.project.projectId)
+        if (batch) this.nextAcceptanceWithdrawal(batch.remaining, batch.total, reason)
+      })
+    },
+    nextAcceptanceWithdrawal(ids, total, reason = '') {
+      const index = ids.findIndex(id => this.tasks.some(task => task.taskId === id && task.status === 'approved'))
+      if (index < 0) {
+        if (!this.checked.length) this.batchMode = false
+        if (ids.length) uni.showToast({ title: '剩余任务已变更，无法撤回验收', icon: 'none' })
+        return
+      }
+      const task = this.tasks.find(row => row.taskId === ids[index])
+      this.openRisk(task, 'revoke_acceptance', undefined, {
+        index: total - ids.length + index + 1, total, reason, remaining: ids.slice(index + 1)
       })
     },
     confirmDialog(title, content, apply) {
@@ -1015,20 +1150,46 @@ export default {
         await this.readProjects()
       })
     },
-    restoreTask(item) {
+    openRestoreTask(item) {
+      const ids = item.detachedSuccessorIds || []
+      const reconnectOptions = this.tasks.filter(task => ids.includes(task.taskId) && this.editableRestoreSuccessor(task, item))
+      this.failure = ''
+      this.dialog = { kind: 'restore-task', title: '恢复任务 · ' + item.title, item, reconnectOptions,
+        reconnect: [], missingLinks: ids.length - reconnectOptions.length, assigneeUid: '', dueAt: '',
+        adjustable: !['draft', 'approved'].includes(item.status) }
+    },
+    editableRestoreSuccessor(task, deletedTask) {
+      return editablePlan.includes(task.status) && (deletedTask.status !== 'draft' || task.status === 'draft')
+    },
+    restoreTask() {
       return this.run(async () => {
-        await callProject('restoreTask', { taskId: item.taskId, version: item.version })
+        const { item, reconnect, assigneeUid, dueAt } = this.dialog
+        const input = { taskId: item.taskId, version: item.version, reconnectSuccessorIds: reconnect }
+        if (assigneeUid) input.assigneeUid = assigneeUid
+        if (dueAt.trim()) input.dueAt = fieldTime(dueAt)
+        try { await callProject('restoreTask', input) }
+        catch (error) {
+          const taskIds = error.data?.taskIds || (error.data?.taskId ? [error.data.taskId] : [])
+          if (!taskIds.length) throw error
+          const deleted = valuesBy(this.deletedTasks, 'taskId', 'title')
+          throw new Error(error.message + '：' + taskIds.map(id => this.taskNames[id] || deleted[id] || id).join('、'))
+        }
+        this.dialog = null
         await this.readRecycle()
         await this.readProject(this.project.projectId)
+        uni.showToast({ title: '任务已恢复', icon: 'success' })
       })
     },
     purgeDue(item) { return Number.isFinite(item.restoreUntil) && item.restoreUntil <= Date.now() },
     confirmPurge(kind, item) {
       uni.showModal({
         title: '永久删除',
-        content: '永久删除后无法恢复，确认？',
+        content: '「' + (item.name || item.title) + '」的成果与关联附件将由云端永久清理。',
         success: ({ confirm }) => {
-          if (confirm) kind === 'project' ? this.purgeProject(item) : this.purgeTask(item)
+          if (!confirm) return
+          this.confirmDialog('确认永久删除', '清理后无法恢复，请再次确认。', () => {
+            return kind === 'project' ? this.purgeProject(item) : this.purgeTask(item)
+          })
         }
       })
     },
@@ -1055,11 +1216,16 @@ export default {
         this.localOrder = order
       } catch { this.failure = '本机任务排序保存失败' }
     },
-    withdrawable(task) { return ['ready','scheduled','waiting'].includes(task.status) },
+    withdrawable(task) {
+      return this.batchAction === 'revoke_acceptance' ? task.status === 'approved' : ['ready','scheduled','waiting'].includes(task.status)
+    },
     toggleCheck(id) {
       this.checked = this.checked.includes(id) ? this.checked.filter(value => value !== id) : [...this.checked,id]
     },
     async withdrawChecked() {
+      if (this.batchAction === 'revoke_acceptance') {
+        return this.nextAcceptanceWithdrawal(this.checked, this.checked.length)
+      }
       const projectId = this.project.projectId
       for (const id of [...this.checked]) {
         const task = this.tasks.find(row => row.taskId === id)
@@ -1091,7 +1257,8 @@ export default {
           title: (action === 'delete' ? '删除任务 · ' : '撤回派发 · ') + task.title,
           content: (action === 'delete' ? '删除后任务进入最近删除，历史保留。' : '撤回派发后任务退回草稿。') +
             (preview.successors?.length ? '将断开以下后续任务的依赖，可能触发自动开工。' + preview.successors.map(row => row.title).join('、') : ''),
-          success: ({ confirm }) => resolve(confirm)
+          success: ({ confirm }) => resolve(confirm),
+          fail: () => resolve(false)
         }))
         if (!ok) return
         const method = action === 'delete' ? 'deleteTask' : 'withdrawTaskPublication'

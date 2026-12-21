@@ -5,28 +5,12 @@
 			"style": { "navigationStyle": "custom", "navigationBarTitleText": "研序 · 项目协作", "enablePullDownRefresh": true }
 		},
 		{
-			"path": "pages/account/index",
-			"style": { "navigationBarTitleText": "我的账户" }
-		},
-		{
-			"path": "pages/mobile/index",
-			"style": { "navigationBarTitleText": "个人工作台", "enablePullDownRefresh": true }
-		},
-		{
-			"path": "pages/task/detail",
-			"style": { "navigationBarTitleText": "任务详情", "enablePullDownRefresh": true }
-		},
-		{
 			"path": "uni_modules/uni-id-pages/pages/login/login-withpwd",
 			"style": { "navigationBarTitleText": "登录研序" }
 		},
 		{
 			"path": "uni_modules/uni-id-pages/pages/register/register",
 			"style": { "navigationBarTitleText": "注册研序" }
-		},
-		{
-			"path": "pages/index/index",
-			"style": { "navigationBarTitleText": "uni-app" }
 		}
 	],
 	"globalStyle": {

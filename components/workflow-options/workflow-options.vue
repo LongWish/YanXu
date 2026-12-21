@@ -42,7 +42,7 @@ export default {
 }
 </script>
 <style scoped>
-.workflow-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;margin:8px 0 12px}
-.option-label{display:block;margin-bottom:4px;font-size:12px;font-weight:600;color:#40544e}
-.option-control{display:block;padding:7px 9px;border:1px solid #c9ddd0;border-radius:8px;background:#f7fbf8;font-size:13px;color:#172622;overflow-wrap:anywhere}
+.workflow-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:8px;margin:8px 0 12px}
+.option-label{display:block;margin-bottom:4px;font-size:12px;font-weight:600;color:var(--muted, #40544e)}
+.option-control{display:block;padding:7px 9px;border:1px solid var(--accent-border, #c9ddd0);border-radius:8px;background:var(--raised, #f7fbf8);font-size:13px;color:var(--ink, #172622);overflow-wrap:anywhere}
 </style>

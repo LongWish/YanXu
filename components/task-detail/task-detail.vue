@@ -1,29 +1,30 @@
 <template>
-  <view class="work"><view class="frame narrow">
-    <view class="top">
-      <view><text class="brand">{{ project?.name || '研序' }}</text><text class="heading">{{ task?.title || '任务详情' }}</text></view>
+  <section class="task-detail" :class="{ embedded }" :aria-busy="busy || uploading">
+    <view class="task-detail-head">
+      <view><p class="context">{{ project?.name }}</p><h1>{{ task?.title || '任务详情' }}</h1></view>
       <button class="btn" :disabled="busy" @click="load">刷新</button>
     </view>
-    <view v-if="error" class="notice">{{ error }}</view>
-    <text v-if="busy && !task" class="meta">正在读取任务…</text>
+    <view v-if="error" class="notice" role="alert">{{ error }}</view>
+    <p v-if="busy && !task" class="meta" role="status">正在读取任务…</p>
     <template v-if="task">
-      <view class="panel task-summary">
+      <div class="task-detail-layout"><div class="task-detail-column">
+      <view class="detail-card task-summary">
         <view class="row"><text class="section">任务要求</text><text class="pill" :class="[task.status, {late: task.overdue}]">{{ statusLabels[task.status] }}{{ task.overdue ? ' · 逾期' : '' }}</text></view>
         <view class="pair task-facts">
           <view class="metric-card assignee-card">
-            <text class="meta">负责人</text>
+            <text class="meta">执行人</text>
             <view class="person-line">
               <member-avatar :src="avatars[task.assigneeUid]" :name="people[task.assigneeUid]" :size="24" :role="roleOf(task.assigneeUid)" />
-              <text class="entry-title">{{ people[task.assigneeUid] || '项目成员' }}</text>
+              <text class="entry-title">{{ people[task.assigneeUid] || '待分配' }}</text>
             </view>
           </view>
           <view class="metric-card"><text class="meta">截止时间</text><text class="entry-title">{{ formatTime(task.dueAt) }}</text></view>
         </view>
         <text v-if="task.plannedStartAt" class="meta">计划开始 {{ formatTime(task.plannedStartAt) }}</text>
         <text class="meta">{{ task.startMode === 'automatic' ? '满足条件自动开工' : '手动开工' }} · {{ task.reviewMode === 'executor' ? '执行人确认完成' : '人工审核' }}</text>
-        <view v-if="reviewerList.length && task.reviewMode !== 'executor'" class="reviewer-line">
+        <view v-if="task.reviewMode !== 'executor' || task.canReview" class="reviewer-line">
           <text class="label">审核人</text>
-          <view class="person-line"><avatar-stack :members="reviewerList" :max="5" :size="22" /><text class="meta">{{ reviewerList.map(m => m.nickname).join('、') }}</text></view>
+          <view class="person-line"><avatar-stack v-if="reviewerList.length" :members="reviewerList" :max="5" :size="22" /><text class="meta">{{ reviewerList.map(m => m.nickname).join('、') || '符合条件的组长或管理员，提交人回避' }}</text></view>
         </view>
         <text v-if="task.recheck?.reason" class="notice">复核原因：{{ task.recheck.reason }}</text>
         <text class="label">交付物</text><text class="meta">{{ task.deliverable }}</text>
@@ -36,7 +37,7 @@
         <view class="actions" v-if="mine && task.status === 'ready' && task.startMode !== 'automatic'"><button class="btn primary" :disabled="busy" @click="mutate('startTask')">开始任务</button></view>
       </view>
 
-      <view class="panel" v-if="canSubmit">
+      <view class="detail-card" v-if="canWork">
         <view v-if="latestReturn?.reviewComment" class="notice">
           第 {{ latestReturn.versionNo }} 版退回意见：{{ latestReturn.reviewComment }}
         </view>
@@ -44,44 +45,26 @@
         <text class="label">进展说明</text>
         <textarea class="field" v-model="progressNote" maxlength="4000" placeholder="记录当前完成情况" />
         <view class="actions"><button class="btn" :disabled="busy || !progressNote.trim()" @click="mutate('updateTaskProgress', { progressNote })">保存进展</button></view>
+        <template v-if="canSubmit">
         <text class="label">成果说明</text><textarea class="field" v-model="summary" maxlength="4000" placeholder="说明这版交付的内容" />
         <text class="label">成果链接{{ requireMaterials ? '' : '（选填）' }}</text><input class="field" v-model="url" maxlength="2048" placeholder="https://…" />
-        <text class="meta">请确认组长或管理员可以打开此链接。</text>
+        <text v-if="task.reviewMode !== 'executor'" class="meta">请确认审核人可以打开此链接。</text>
         <text class="label">附件{{ requireMaterials ? '（链接或附件至少一项）' : '（选填）' }}</text>
         <view class="actions"><button class="btn" :disabled="busy || uploading" @click="pickFiles">{{ uploading ? '上传中…' : '＋ 添加附件' }}</button></view>
         <view v-for="(file, i) in files" :key="file.uploadId" class="attach-row">
           <text class="meta">{{ file.name }} · {{ formatBytes(file.size) }}</text>
           <button class="btn" :disabled="busy" @click="files.splice(i, 1)">移除</button>
         </view>
-        <view class="actions"><button class="btn primary" :disabled="busy || !summary.trim() || !canSubmitNow" @click="submit">{{ task.reviewMode === 'executor' ? '提交并确认完成' : (task.status === 'changes_requested' ? '提交修订版' : '提交审核') }}</button></view>
-      </view>
-
-      <view v-if="canEdit" class="panel">
-        <view class="row"><text class="section">任务计划</text><button class="btn" :disabled="busy" @click="editing ? editing = false : edit()"> {{ editing ? '取消编辑' : '修改计划' }}</button></view>
-        <template v-if="editing">
-          <text class="label">截止日期和时间（北京时间）</text>
-          <view class="pair">
-            <picker mode="date" :value="plan.date" @change="plan.date = $event.detail.value"><view class="select">{{ plan.date }}</view></picker>
-            <picker mode="time" :value="plan.time" @change="plan.time = $event.detail.value"><view class="select">{{ plan.time }}</view></picker>
-          </view>
-          <template v-if="beforeStart">
-            <text class="label">负责人</text>
-            <picker :range="activeMembers" range-key="nickname" @change="plan.assigneeUid = activeMembers[$event.detail.value].uid"><view class="select">{{ people[plan.assigneeUid] || '选择负责人' }}</view></picker>
-            <text class="label">交付物</text><textarea class="field" v-model="plan.deliverable" maxlength="4000" />
-            <text class="label">验收要求</text><textarea class="field" v-model="plan.acceptanceCriteria" maxlength="4000" />
-            <text class="label">前置任务</text>
-            <checkbox-group @change="plan.prerequisiteIds = $event.detail.value">
-              <label v-for="item in otherTasks" :key="item.taskId" class="row"><text>{{ item.title }}</text><checkbox :value="item.taskId" :checked="plan.prerequisiteIds.includes(item.taskId)" /></label>
-            </checkbox-group>
-          </template>
-          <view class="actions"><button class="btn primary" :disabled="busy" @click="savePlan">保存计划</button></view>
+        <view class="actions"><button class="btn primary" :disabled="busy || uploading || !summary.trim() || !canSubmitNow" @click="submit">{{ task.reviewMode === 'executor' ? '提交并确认完成' : (task.status === 'changes_requested' ? '提交修订版' : '提交审核') }}</button></view>
         </template>
+        <p v-else class="notice">等待前置任务通过后可提交成果。已记录的进展会保留。</p>
       </view>
 
-      <view class="panel">
+      </div>
+      <view class="detail-card task-detail-column">
         <text class="section">成果版本</text>
         <view class="meta" v-if="!submissions.length">暂无提交</view>
-        <view v-for="item in orderedSubmissions" :key="item.submissionId" class="panel">
+        <view v-for="item in orderedSubmissions" :key="item.submissionId" class="detail-card version-card" :class="{ focused: requestedVersion === item.submissionId }">
           <view class="row"><text class="entry-title">第 {{ item.versionNo }} 版</text><text class="pill">{{ reviewLabels[item.reviewStatus] }}{{ requestedVersion === item.submissionId ? ' · 来自消息' : '' }}</text></view>
           <view class="person-line"><member-avatar :src="avatars[item.submittedBy]" :name="people[item.submittedBy]" :size="20" /><text class="meta">{{ people[item.submittedBy] || '项目成员' }} · {{ formatTime(item.submittedAt) }} · 当时截止 {{ formatTime(item.dueAtAtSubmission) }}</text></view>
           <text class="meta">{{ item.summary }}</text>
@@ -93,7 +76,7 @@
               <button v-if="project?.role === 'owner'" class="btn" :disabled="busy" @click="removal = { submissionId: item.submissionId, attachmentId: att.attachmentId, reason: '' }">移除附件</button>
             </view>
             <text v-else class="meta">附件已移除</text>
-            <view v-if="removal?.submissionId === item.submissionId && removal.attachmentId === att.attachmentId" class="panel">
+            <view v-if="removal?.submissionId === item.submissionId && removal.attachmentId === att.attachmentId" class="detail-card">
               <input v-model="removal.reason" class="field" maxlength="4000" placeholder="填写移除原因" />
               <view class="actions">
                 <button class="btn" :disabled="busy" @click="removal = null">取消</button>
@@ -113,13 +96,13 @@
             <!-- #ifdef APP-PLUS -->
             <button v-if="safeUrl(item.url)" class="btn" @click="openExternal(item.url)">打开成果</button>
             <!-- #endif -->
-            <button class="btn" @click="copy(item.url)">复制成果链接</button>
+            <button v-if="safeUrl(item.url)" class="btn" @click="copy(item.url)">复制成果链接</button>
           </view>
           <view v-if="activeSubmission?.submissionId === item.submissionId && item.submittedBy === uid && item.reviewStatus === 'pending'" class="actions">
             <button class="btn" :disabled="busy" @click="withdraw(item)">撤回当前提交</button>
           </view>
           <template v-if="activeSubmission?.submissionId === item.submissionId && manager">
-            <template v-if="task.canReview ?? (item.submittedBy !== uid && task.status === 'pending_review')">
+            <template v-if="task.canReview">
               <text class="label">审核意见（退回时必填）</text>
               <textarea class="field" v-model="comment" maxlength="4000" placeholder="填写审核意见" />
               <view class="actions">
@@ -134,27 +117,34 @@
           </view>
         </view>
       </view>
+      </div>
     </template>
-  </view></view>
+  </section>
 </template>
 
 <script>
-import { callProject, listAll, dateParts, deadline, formatTime, requestId, statusLabels, taskUrl, memberDirectory } from '@/services/project.js'
+import { callProject, listAll, formatTime, requestId, statusLabels, memberDirectory } from '@/services/project.js'
 import MemberAvatar from '@/components/member-avatar/member-avatar.vue'
 import AvatarStack from '@/components/member-avatar/avatar-stack.vue'
 
 export default {
   components: { MemberAvatar, AvatarStack },
+  props: {
+    id: { type: String, required: true },
+    requestedVersion: { type: String, default: '' },
+    uid: { type: String, required: true },
+    embedded: Boolean
+  },
+  emits: ['open', 'changed'],
   data() {
     return {
-      removal: null, id: '', requestedVersion: '', uid: '', project: null, task: null, members: [], projectTasks: [], submissions: [],
+      removal: null, project: null, task: null, members: [], projectTasks: [], submissions: [],
       statusLabels, reviewLabels: { pending: '待审核', approved: '已通过', returned: '已退回', withdrawn: '已撤回' },
-      busy: false, error: '', progressNote: '', summary: '', url: '', comment: '', submitAttempt: null, editing: false, plan: null,
+      busy: false, error: '', progressNote: '', summary: '', url: '', comment: '', submitAttempt: null,
       files: [], uploading: false
     }
   },
   computed: {
-    activeMembers() { return this.members.filter(member => !member.status || member.status === 'active') },
     people() {
       return Object.fromEntries(this.members.map(member => [
         member.uid, member.nickname + (['left', 'removed'].includes(member.status) ? '（已离组）' : '')
@@ -164,7 +154,7 @@ export default {
     avatars() { return this.directory.avatars },
     memberById() { return this.directory.byUid },
     reviewerList() {
-      const ids = this.task?.reviewerUids || (this.task?.reviewerUid ? [this.task.reviewerUid] : [])
+      const ids = this.task?.effectiveReviewerUids ?? this.task?.reviewerUids ?? (this.task?.reviewerUid ? [this.task.reviewerUid] : [])
       return ids.map(uid => ({
         uid,
         nickname: this.people[uid] || '项目成员',
@@ -173,7 +163,6 @@ export default {
       }))
     },
     tasksById() { return Object.fromEntries(this.projectTasks.map(task => [task.taskId, task])) },
-    otherTasks() { return this.projectTasks.filter(task => task.taskId !== this.id) },
     mine() { return this.uid === this.task?.assigneeUid },
     manager() { return ['owner', 'admin'].includes(this.project?.role) },
     requireMaterials() { return this.task?.requireDeliveryMaterials !== false },
@@ -182,9 +171,8 @@ export default {
       const hasFiles = this.files.length > 0
       return this.requireMaterials ? (hasUrl || hasFiles) : true
     },
-    canSubmit() { return this.mine && ['in_progress', 'changes_requested'].includes(this.task?.status) },
-    beforeStart() { return ['ready', 'waiting', 'scheduled'].includes(this.task?.status) },
-    canEdit() { return this.manager && (this.beforeStart || ['in_progress', 'changes_requested'].includes(this.task?.status)) },
+    canWork() { return this.mine && ['in_progress', 'changes_requested'].includes(this.task?.status) },
+    canSubmit() { return this.canWork && !this.task.blockingTaskIds?.length },
     latestReturn() {
       if (this.task?.status !== 'changes_requested') return null
       return this.submissions.reduce((latest, item) =>
@@ -196,13 +184,12 @@ export default {
       return [...this.submissions].sort((left, right) => Number(right.submissionId === this.requestedVersion) - Number(left.submissionId === this.requestedVersion))
     }
   },
-  onLoad(query) { this.id = query.taskId || ''; this.requestedVersion = query.submissionId || ''; this.uid = uniCloud.getCurrentUserInfo().uid },
-  onShow() { this.load() },
-  onPullDownRefresh() { this.load().finally(() => uni.stopPullDownRefresh()) },
+  mounted() { this.load() },
+  beforeUnmount() { this.disposed = true },
   methods: {
     formatTime,
     roleOf(uid) { return this.memberById[uid]?.role || '' },
-    openTask(id) { uni.navigateTo({ url: taskUrl(id) }) },
+    openTask(id) { this.$emit('open', id) },
     copy(url) { uni.setClipboardData({ data: url }) },
     safeUrl(url) { return /^https?:[/][/]/i.test(url || '') ? url : '' },
     // #ifdef APP-PLUS
@@ -218,10 +205,10 @@ export default {
     async read() {
       const task = await callProject('getTask', { taskId: this.id })
       const projectId = task.projectId
-      const [project, members, projectTasks, submissions] = await Promise.all([
-        callProject('getProject', { projectId }),
+      const project = await callProject('getProject', { projectId })
+      const [members, projectTasks, submissions] = await Promise.all([
         listAll('listMembers', { projectId, includeFormer: true }),
-        listAll('listProjectTasks', { projectId }),
+        listAll('listProjectTasks', { projectId, includeDrafts: ['owner', 'admin'].includes(project.role) }),
         listAll('listSubmissions', { taskId: this.id })
       ])
       if (!this.task || this.progressNote === (this.task.progressNote || '')) this.progressNote = task.progressNote || ''
@@ -242,6 +229,8 @@ export default {
           throw error
         }
         applied?.()
+        this.$emit('changed', this.task.projectId)
+        if (this.disposed) return
         await this.read()
         uni.showToast({ title: '已保存', icon: 'success' })
       })
@@ -276,32 +265,28 @@ export default {
       return (bytes / 1048576).toFixed(2) + ' MB'
     },
     pickFiles() {
-      if (this.uploading) return
+      if (this.uploading || this.busy) return
       uni.chooseFile({
         count: 5,
         success: async res => {
-          for (const file of res.tempFiles || []) {
-            await this.uploadFile(file)
-          }
+          this.uploading = true
+          this.error = ''
+          try {
+            for (const file of res.tempFiles || []) await this.uploadFile(file)
+          } catch (error) {
+            this.error = error.message
+          } finally { this.uploading = false }
         }
       })
     },
     async uploadFile(file) {
-      this.uploading = true
-      this.error = ''
-      try {
-        const fileName = file.name || '附件'
-        const bytes = file.size || 0
-        const contentType = file.type || 'application/octet-stream'
-        const begun = await callProject('beginAttachmentUpload', { taskId: this.id, requestId: requestId(), fileName, contentType, bytes })
-        const base64 = await this.readBase64(file)
-        const uploaded = await callProject('uploadAttachment', { taskId: this.id, uploadId: begun.uploadId, contentBase64: base64 })
-        this.files.push({ uploadId: begun.uploadId, name: uploaded.fileName || fileName, size: uploaded.bytes || bytes })
-      } catch (error) {
-        this.error = error.message
-      } finally {
-        this.uploading = false
-      }
+      const fileName = file.name || '附件'
+      const bytes = file.size || 0
+      const contentType = file.type || 'application/octet-stream'
+      const base64 = await this.readBase64(file)
+      const begun = await callProject('beginAttachmentUpload', { taskId: this.id, requestId: requestId(), fileName, contentType, bytes })
+      const uploaded = await callProject('uploadAttachment', { taskId: this.id, uploadId: begun.uploadId, contentBase64: base64 })
+      this.files.push({ uploadId: begun.uploadId, name: uploaded.fileName || fileName, size: uploaded.bytes || bytes })
     },
     readBase64(file) {
       return new Promise((resolve, reject) => {
@@ -360,41 +345,50 @@ export default {
     },
     withdraw(item) {
       uni.showModal({ title: '撤回成果', content: '本版保留在成果历史中。', success: ({ confirm }) => {
-        if (confirm) this.mutate('withdrawSubmission', { submissionId: item.submissionId, version: this.task.version })
+        if (confirm && !this.disposed) this.mutate('withdrawSubmission', { submissionId: item.submissionId, version: this.task.version })
       } })
     },
     confirmRecheck() {
       if (!this.activeSubmission) return
       return this.mutate('confirmTaskRecheck', { submissionId: this.activeSubmission.submissionId, version: this.task.version })
-    },
-    edit() { this.plan = { ...this.task, ...dateParts(this.task.dueAt), prerequisiteIds: [...this.task.prerequisiteIds] }; this.editing = true },
-    savePlan() {
-      const { version, assigneeUid, deliverable, acceptanceCriteria, prerequisiteIds } = this.plan
-      const dueAt = deadline(this.plan)
-      const clock = dateParts(this.plan.dueAt)
-      const changes = { dueAt: this.plan.date === clock.date && this.plan.time === clock.time ? this.plan.dueAt : dueAt }
-      if (this.beforeStart) Object.assign(changes, { assigneeUid, deliverable, acceptanceCriteria, prerequisiteIds })
-      return this.mutate('updateTaskPlan', { version, changes }, () => { this.editing = false })
     }
   }
 }
 </script>
 
-<style scoped lang="scss">
-@import '../workspace.scss';
-
-.task-summary { background: $paper; background-image: linear-gradient(145deg, $accent-wash, $paper 64%); }
-.task-facts { margin: 14px 0; }
-.task-facts .meta { margin: 0 0 3px; }
-.task-summary .entry + .entry { margin-top: 7px; }
-.link { text-decoration: none; box-sizing: border-box; }
-.person-line { display: flex; align-items: center; gap: 7px; min-width: 0; flex-wrap: wrap; }
-.person-line .meta { margin-top: 0; }
-.assignee-card .entry-title { overflow-wrap: anywhere; }
-.reviewer-line { margin: 12px 0 0; }
-.reviewer-line .label { margin-top: 0; }
-.reviewer-line .person-line { margin-top: 3px; }
-.attach-row { display: flex; align-items: center; gap: 8px; padding: 7px 10px; margin-top: 7px; border: 1px solid $edge; border-radius: $radius-md; background: $surface; }
-.attach-row .meta { flex: 1; min-width: 0; margin-top: 0; overflow-wrap: anywhere; }
-.attach-row .btn { min-height: 34px; padding: 4px 10px; font-size: 12px; }
+<style scoped>
+.task-detail,.task-detail-column { min-width: 0; }
+.task-detail-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin:16px 0; }
+.task-detail-head h1 { font-size:clamp(22px,2.7vw,36px); font-weight:760; overflow-wrap:anywhere; }
+.context,.meta { color:var(--muted); font-size:13px; overflow-wrap:anywhere; white-space:pre-wrap; }
+.meta,.label,.section { display:block; }
+.meta { margin-top:5px; }
+.section { color:var(--ink); font-size:16px; font-weight:720; }
+.label { margin:12px 0 5px; font-size:13px; font-weight:650; color:var(--muted); }
+.task-detail-layout { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; align-items:start; }
+.embedded .task-detail-layout { grid-template-columns:minmax(0,1fr); }
+.embedded .task-detail-head h1 { font-size:22px; }
+.detail-card { border:1px solid var(--line); border-radius:12px; padding:16px; background:var(--paper); min-width:0; }
+.detail-card + .detail-card { margin-top:10px; }
+.version-card { margin-top:10px; background:var(--raised); }
+.version-card.focused { border-color:var(--accent); }
+.task-summary { background:linear-gradient(155deg,var(--soft),var(--paper) 70%); }
+.row,.person-line,.attach-row,.actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.row { justify-content:space-between; }
+.task-detail .actions { justify-content:flex-start; margin-top:9px; }
+.pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin:12px 0; }
+.metric-card { border:1px solid var(--line); border-radius:8px; padding:9px 10px; background:var(--paper); }
+.entry-title { font-weight:680; overflow-wrap:anywhere; }
+.pill,.notice { padding:5px 8px; border-radius:6px; color:var(--accent-strong); background:var(--soft); font-size:12px; }
+.notice { display:block; margin:8px 0; }
+.notice[role="alert"],.pill.late { color:var(--danger); background:var(--danger-bg); }
+.task-detail .btn,.task-detail .entry { display:inline-flex; align-items:center; justify-content:center; width:auto; padding:5px 10px; border:1px solid var(--line); border-radius:7px; background:var(--raised); color:var(--ink); font-size:13px; text-decoration:none; white-space:normal; }
+.task-detail .btn:hover,.task-detail .entry:hover { border-color:var(--accent); }
+.task-detail .btn.primary { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
+.task-detail .entry { margin:3px 5px 3px 0; }
+.field { display:block; box-sizing:border-box; width:100%; padding:7px 9px; border:1px solid var(--line); border-radius:7px; background:var(--raised); color:var(--ink); font-size:14px; }
+textarea.field { min-height:75px; height:75px; resize:vertical; }
+.attach-row { margin:6px 0; border:1px solid var(--line); border-radius:7px; padding:6px 8px; }
+.attach-row .meta { flex:1; min-width:130px; }
+@media (max-width:1000px) { .task-detail-layout { grid-template-columns:minmax(0,1fr); } }
 </style>

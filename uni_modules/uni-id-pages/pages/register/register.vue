@@ -75,7 +75,7 @@ export default {
         if (result.errCode || !result.newToken?.token) {
           throw new Error(result.errMsg || '注册未完成，请重试')
         }
-        this.uniIdRedirectUrl ||= '/pages/account/index'
+        this.uniIdRedirectUrl ||= '/pages/manage/index'
         this.loginSuccess({ ...result, toastText: '注册成功' })
       } catch (error) {
         uni.showToast({ title: error.errMsg || error.message || '注册失败，请重试', icon: 'none' })
