@@ -402,6 +402,11 @@
           <text class="label">确认新密码</text><input class="input" type="password" v-model="dialog.newPassword2" maxlength="20" placeholder="再次输入新密码" />
           <view class="toolbar dialog-actions"><button class="plain primary" :disabled="busy" @click="submitPassword">确认修改</button></view>
         </template>
+        <template v-else-if="dialog.kind === 'invite'">
+          <text v-if="failure" class="error">{{ failure }}</text>
+          <text class="label">邀请码</text><input class="input" v-model="dialog.code" maxlength="64" placeholder="填写邀请码" @confirm="submitInvite" />
+          <view class="toolbar dialog-actions"><button class="plain primary" :disabled="busy" @click="submitInvite">加入项目</button></view>
+        </template>
       </view>
     </view>
   </view>
@@ -577,18 +582,18 @@ export default {
         this.busy = false
       }
     },
-    join() {
-      uni.showModal({title:'加入项目', editable:true, placeholderText:'填写邀请码', success:result => {
-        if (!result.confirm) return
-        if (!result.content?.trim()) { this.failure = '请填写邀请码'; return }
-        this.run(async () => {
-          const item = await callProject('joinProject',{code:result.content.trim()})
-          await this.readProjects()
-          await this.readProject(item.projectId)
-          this.tab = 'overview'
-          uni.showToast({title:item.alreadyMember ? '你已加入该项目' : '已加入项目',icon:'none'})
-        })
-      }})
+    join() { if (this.busy) return; this.failure = ''; this.dialog = { kind: 'invite', title: '加入项目', code: '' } },
+    submitInvite() {
+      const code = (this.dialog.code || '').trim()
+      if (!code) { this.failure = '请填写邀请码'; return }
+      this.run(async () => {
+        const item = await callProject('joinProject', { code })
+        this.dialog = null
+        await this.readProjects()
+        await this.readProject(item.projectId)
+        this.tab = 'overview'
+        uni.showToast({ title: item.alreadyMember ? '你已加入该项目' : '已加入项目', icon: 'none' })
+      })
     },
     leave() {
       const projectId = this.project.projectId
@@ -1122,7 +1127,7 @@ export default {
 .record{border:1px solid var(--line);border-radius:8px;padding:13px;margin-top:9px;background:var(--raised)}
 .record .toolbar{margin-top:6px}
 .scrim{position:fixed;inset:0;z-index:30;display:grid;place-items:center;padding:12px;background:#233e3457}
-.dialog{width:min(530px,100%);max-height:90vh;overflow:auto;padding:20px;background:var(--paper);border:1px solid var(--line);box-shadow:0 16px 75px #25382f38;border-radius:12px;box-sizing:border-box}
+.dialog{width:min(530px,100%);max-height:90vh;overflow:auto;padding:20px;background:linear-gradient(180deg,var(--paper),var(--soft));border:1px solid var(--accent-border);box-shadow:0 16px 75px #25382f38,0 0 0 3px var(--tint);border-radius:14px;box-sizing:border-box}
 .dialog .section-title{font-size:19px}
 .dialog-actions{justify-content:flex-end;margin-top:13px}
 .label{display:block;margin:8px 0 4px;font-size:12px;color:var(--muted);font-weight:600}
