@@ -908,14 +908,14 @@
 .yx-final .identity-picker uni-picker, .yx-final .personal-filter uni-picker { max-width: 170px; padding: 5px 8px; background: var(--paper); border: 1px solid var(--line); border-radius: 7px; color: var(--ink); }
 .yx-final .identity-picker uni-picker { font-weight: 650; }
 
-/* uni-app picker 弹出层（portal 到 uni-app 根节点，按自带选择器优先级覆盖并固定薄荷绿） */
+/* uni-app picker 弹出层（portal 到 uni-app 根节点；主题变量由 syncTheme 同步到根节点，跟随主题） */
 .uni-picker-container .uni-picker-custom {
   padding: 8px;
-  background: linear-gradient(180deg, #ffffff, #e9f5ef);
-  border: 1px solid #c9e1d4;
+  background: linear-gradient(180deg, var(--paper), var(--soft));
+  border: 1px solid var(--accent-border);
   border-radius: 14px !important;
-  box-shadow: 0 14px 34px #264b3c24, 0 0 0 3px #91c3b12a;
-  --uni-picker-arrow-color: #176d60;
+  box-shadow: 0 14px 34px var(--canvas-float-shadow), 0 0 0 3px var(--tint);
+  --uni-picker-arrow-color: var(--accent);
 }
 .uni-selector-select .uni-picker-custom { width: 200px !important; max-width: calc(100vw - 24px); }
 .uni-picker-container .uni-picker-header {
@@ -924,38 +924,38 @@
   gap: 4px;
   margin-bottom: 6px;
   padding-bottom: 6px;
-  border-bottom: 1px solid #c9e1d4;
+  border-bottom: 1px solid var(--accent-border);
 }
 .uni-picker-container .uni-picker-action {
   padding: 4px 10px;
   border: 1px solid transparent;
   border-radius: 8px;
-  color: #104e44;
+  color: var(--accent-strong);
   font-size: 13px;
   font-weight: 650;
 }
-.uni-picker-container .uni-picker-action:hover { background: #d9eddf; border-color: #c9e1d4; }
+.uni-picker-container .uni-picker-action:hover { background: var(--soft-hover); border-color: var(--accent-border); }
 .uni-picker-container .uni-picker-item {
   margin: 0 0 4px;
   padding: 8px 12px !important;
   height: auto !important;
   line-height: 1.4 !important;
   text-align: left !important;
-  border: 1px solid #c9e1d4;
+  border: 1px solid var(--accent-border);
   border-radius: 10px;
-  background: #ffffff;
-  color: #172622 !important;
+  background: var(--paper);
+  color: var(--ink) !important;
   font-size: 14px;
   font-weight: 560;
 }
-.uni-picker-container .uni-picker-item:hover { background: #d9eddf !important; }
+.uni-picker-container .uni-picker-item:hover { background: var(--soft-hover) !important; }
 .uni-picker-container .uni-picker-item.selected {
-  background: #176d60 !important;
-  border-color: #176d60;
-  color: #ffffff !important;
+  background: var(--accent) !important;
+  border-color: var(--accent);
+  color: var(--on-accent) !important;
   font-weight: 650;
 }
-.uni-picker-mask { background: rgba(23, 109, 96, 0.12); }
+.uni-picker-mask { background: var(--tint); }
 
 .yx-final .role-label { color: var(--accent-strong); background: var(--soft); border: 1px solid var(--accent-border); padding: 1px 7px; border-radius: 12px; font-size: 11px; }
 .yx-final .project-list uni-button small { margin-left: auto; color: var(--muted); font-size: 10px; }

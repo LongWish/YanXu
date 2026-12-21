@@ -527,7 +527,7 @@ export default {
   },
   watch: {
     versionTask() { this.readVersions() },
-    themeIndex(value) { uni.setStorageSync('yx-theme', value) },
+    themeIndex(value) { uni.setStorageSync('yx-theme', value); this.syncTheme() },
     motion(value) { uni.setStorageSync('yx-motion', value) },
     tab() { if (!this.busy) this.refreshTab() }
   },
@@ -538,6 +538,7 @@ export default {
     const uid = uniCloud.getCurrentUserInfo().uid || ''
     if (this.viewerUid && uid !== this.viewerUid) Object.assign(this.$data, this.$options.data())
     this.viewerUid = uid
+    this.syncTheme()
     this.load()
   },
   onHide() { this.detach() },
@@ -545,6 +546,19 @@ export default {
   onPullDownRefresh() { this.load().finally(() => uni.stopPullDownRefresh()) },
   methods: {
     formatTime,
+    syncTheme() {
+      // #ifdef H5
+      this.$nextTick(() => {
+        const root = document.querySelector('.yx-final')
+        if (!root) return
+        const style = getComputedStyle(root)
+        const host = document.documentElement
+        for (const name of ['--paper', '--soft', '--soft-hover', '--accent', '--accent-strong', '--on-accent', '--accent-border', '--accent-line', '--ink', '--muted', '--line', '--tint', '--canvas-float-shadow']) {
+          host.style.setProperty(name, style.getPropertyValue(name).trim())
+        }
+      })
+      // #endif
+    },
     async readVersions() {
       const id = ++this.versionRequest
       this.versions = []
