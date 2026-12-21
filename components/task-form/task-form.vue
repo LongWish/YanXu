@@ -19,6 +19,7 @@
           <component :is="'label'" class="field-label" for="task-due-time">截止时间 <small v-if="draft">发布必填</small></component>
           <workbench-date input-id="task-due-time" label="截止时间" placeholder="选择截止时间" with-time
             :model-value="value.dueAt" :clearable="draft" :disabled="busy" @update:model-value="change('dueAt', $event)" />
+          <p v-if="value.needsPublishDeadline && !value.dueAt" class="field-error" role="alert">发布前请填写截止时间。</p>
         </div>
         <div>
           <component :is="'label'" class="field-label" for="task-planned-start">计划开始 <small>选填</small></component>
@@ -121,6 +122,7 @@ export default {
 .field-label small { margin-left: 4px; color: var(--muted); font-size: 11px; font-weight: 500; }
 .create-section .field-note, .create-actions p { color: var(--muted); font-size: 12px; line-height: 1.45; }
 .create-section .field-label + .workbench-date + .field-note { margin-top: 5px; }
+.field-error { margin-top: 5px; color: var(--danger); font-size: 12px; }
 .create-workflow { grid-column: 1 / -1; gap: 6px; }
 .reviewer-choices { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 3px; }
 .reviewer-choice[aria-pressed="true"] { border-color: var(--accent); }

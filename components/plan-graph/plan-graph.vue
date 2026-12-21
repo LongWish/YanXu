@@ -11,7 +11,7 @@
         <button v-if="manager" id="new-task" class="primary" :disabled="!editable" @click="$emit('create')">＋ 新建任务</button>
       </view>
     </view>
-    <view class="graph-stage" :data-effect="effects[effect].id">
+    <view class="graph-stage" :data-effect="effects[effect].id" :style="{ '--node-width': nodeWidth + 'px', '--node-height': nodeHeight + 'px' }">
       <view class="graph-art" aria-hidden="true">
         <i class="graph-haze"></i><view class="graph-contours"><i></i><i></i><i></i></view>
       </view>
@@ -38,15 +38,21 @@
               :aria-label="inboundLabel(node.task)"
               @pointerenter="hoverPort(node.task.taskId)" @pointerleave="hoverPort('')" @focus="hoverPort(node.task.taskId)" @blur="hoverPort('')" @click.stop="finishPort(node.task.taskId)" />
             <span v-else-if="node.task.prerequisiteIds?.length" class="port in port-readonly" aria-hidden="true"></span>
-            <button class="node-body" @click="select(node.task.taskId)" @dblclick.stop="open(node.task.taskId)">
-              <view class="node-top">
-                <text class="tag" :class="node.task.status" :data-state="node.task.status">{{ statusLabels[node.task.status] || node.task.status }}</text>
-                <text class="node-date">{{ node.task.overdue ? '逾期 · ' : '' }}{{ shortDate(node.task.dueAt) }}</text>
-              </view>
+            <button class="node-body" :title="node.task.title" @click="select(node.task.taskId)" @dblclick.stop="open(node.task.taskId)">
               <text class="node-title">{{ node.task.title }}</text>
-              <view class="person">
-                <member-avatar v-if="node.task.assigneeUid" :src="avatars[node.task.assigneeUid]" :name="names[node.task.assigneeUid]" :size="17" tone="workbench" />
-                <text class="node-meta">{{ names[node.task.assigneeUid] || '待分配' }}</text>
+              <view class="node-status">
+                <text class="tag" :class="node.task.status" :data-state="node.task.status">{{ statusLabels[node.task.status] || node.task.status }}</text>
+                <text v-if="node.task.status === 'recheck' && node.task.blockingTaskIds?.length" class="node-blocked">等待前置</text>
+              </view>
+              <view class="node-footer">
+                <view class="person">
+                  <member-avatar v-if="node.task.assigneeUid" :src="avatars[node.task.assigneeUid]" :name="names[node.task.assigneeUid]" :size="17" tone="workbench" />
+                  <text class="node-meta">{{ names[node.task.assigneeUid] || '待分配' }}</text>
+                </view>
+                <text class="node-date" :class="{ 'is-overdue': node.task.overdue }"
+                  :title="node.task.dueAt != null ? '截止 ' + formatTime(node.task.dueAt) : undefined">
+                  {{ node.task.overdue ? '逾期 · ' : '' }}{{ shortDate(node.task.dueAt) }}
+                </text>
               </view>
             </button>
             <button v-if="editable" class="port out outbound" :aria-label="'从 ' + node.task.title + ' 添加依赖'" @click.stop="selectPort(node.task.taskId)" />
@@ -95,8 +101,8 @@ import { acceptsDependencies, arrangeTaskPositions, checkCanvasLink, orderTaskLa
 import { statusLabels, formatTime } from '@/services/project.js'
 import MemberAvatar from '@/components/member-avatar/member-avatar.vue'
 
-const nodeWidth = 204
-const nodeHeight = 102
+const nodeWidth = 212
+const nodeHeight = 112
 const columnGap = 92
 const rowGap = 44
 const inset = 28
@@ -309,6 +315,7 @@ export default {
     // #endif
   },
   methods: {
+    formatTime,
     onBlank(event) {
       if (this.editable && !this.suppressClick && !event.target.closest('.edge,.node')) this.$emit('create')
     },

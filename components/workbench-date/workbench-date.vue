@@ -50,6 +50,7 @@
         <footer class="date-actions">
           <component :is="'button'" type="button" class="wb-control is-quiet" @click="selectDate(today)">今天</component>
           <component :is="'button'" v-if="modelValue && clearable" type="button" class="wb-control is-quiet" @click="commit('')">清除</component>
+          <component :is="'button'" type="button" class="wb-control date-cancel" @click="close(true)">取消</component>
           <component :is="'button'" v-if="withTime" type="button" class="primary date-apply"
             :disabled="!selectedDate || !timeValid" @click="applyTime">应用</component>
         </footer>
@@ -76,7 +77,7 @@ export default {
     placeholder: { type: String, default: '选择日期' },
     inputId: String,
     withTime: Boolean,
-    defaultTime: { type: String, default: '23:59' },
+    defaultTime: { type: String, default: '00:00' },
     compact: Boolean,
     disabled: Boolean,
     clearable: { type: Boolean, default: true }
@@ -273,7 +274,8 @@ export default {
 .date-time-input[aria-invalid="true"] { border-color: var(--danger-line); }
 .date-time .date-time-error { color: var(--danger); font-size: 11px; }
 .date-actions { grid-column: 1 / -1; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
-.date-apply { min-height: 30px; margin-left: auto; cursor: pointer; }
+.date-cancel { margin-left: auto; }
+.date-apply { min-height: 30px; cursor: pointer; }
 @media (max-width: 559px) {
   .date-panel-with-time { grid-template-columns: minmax(0, 1fr); }
   .date-time { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 8px; }

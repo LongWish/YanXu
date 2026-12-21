@@ -129,27 +129,46 @@
   box-shadow: 0 0 0 2px var(--glow), 0 5px 12px #31584418;
 }
 .yx-final .node.edge-endpoint { box-shadow: 0 0 0 2px var(--glow), 0 6px 13px #31584418; }
-.yx-final .node .tag { align-self: flex-start; }
 .yx-final .tracing .node.on-path:not(.selected, .edge-endpoint) { border-color: var(--accent); }
 .yx-final .tracing .node:not(.on-path, .edge-endpoint, :hover, :focus-within) { border-color: var(--line); box-shadow: none; }
 .yx-final .node-body {
   width: 100%;
   height: 100%;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 2px;
-  padding: 9px 12px 8px;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto auto;
+  align-content: start;
+  gap: 5px;
+  padding: 10px 13px 9px;
   border: 0;
   border-radius: inherit;
   background: transparent;
   text-align: left;
   cursor: grab;
 }
-.yx-final .node-top { display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 4px; }
-.yx-final .node .tag { font-size: 11px; padding: 1px 5px; }
-.yx-final .node-date { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.yx-final .node-status, .yx-final .node-footer { display: flex; align-items: center; min-width: 0; gap: 6px; }
+.yx-final .node-status { min-height: 19px; }
+.yx-final .node .tag { font-size: 11px; padding: 1px 6px; border-radius: 5px; }
+.yx-final .node-blocked {
+  padding: 0 6px;
+  border: 1px solid var(--waiting-line);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--state-wait-ink);
+  font-size: 11px;
+  font-weight: 680;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.yx-final .node-footer {
+  justify-content: space-between;
+  min-height: 23px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border-soft);
+}
+.yx-final .node-date { flex-shrink: 0; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.yx-final .node-date.is-overdue { color: var(--danger); font-weight: 650; }
 .yx-final .node-title {
+  align-self: start;
   width: 100%;
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -157,12 +176,13 @@
   white-space: normal;
   overflow: hidden;
   overflow-wrap: anywhere;
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 720;
-  line-height: 1.14;
+  line-height: 1.22;
   letter-spacing: 0;
 }
-.yx-final .node .person { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; }
+.yx-final .node .person { display: flex; align-items: center; gap: 5px; min-width: 0; color: var(--muted); font-size: 12px; }
+.yx-final .node-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .yx-final .node.dragging { z-index: 3; border-color: var(--accent); box-shadow: 0 0 0 2px var(--tint), 0 12px 24px #182b2450; }
 .yx-final .node.dragging .node-body { cursor: grabbing; }
 .yx-final .port {
@@ -654,7 +674,6 @@
 .yx-final .workflow-settings .field { margin: 4px 0 7px; }
 .yx-final .overview-workflow { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 7px; color: var(--muted); font-size: 12px; }
 
-.yx-final { --node-width:204px; --node-height:102px; min-width:0 }
 .yx-final uni-picker {cursor:pointer}
 .yx-final .completion {height:7px;margin:9px 0;background:var(--progress-track);border-radius:8px;overflow:hidden}
 .yx-final .completion>uni-view {height:100%;background:var(--accent)}

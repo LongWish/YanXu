@@ -126,7 +126,6 @@
                   <workbench-date v-model="taskDate" label="任务索引截止日期" placeholder="截止日期" compact />
                   <button class="wb-control is-quiet" :aria-pressed="taskDate === today()" @click="taskDate = taskDate === today() ? '' : today()">今日到期</button>
                   <button class="wb-control is-quiet" :aria-pressed="onlyMine" @click="onlyMine = !onlyMine">只看我的</button>
-                  <button v-if="taskDate" class="text-button" @click="taskDate = ''">清除日期</button>
                 </div>
                 <div class="task-index-results">
                   <p v-if="!tasks.length" class="empty">项目还没有任务。</p>
@@ -907,7 +906,7 @@ export default {
       const preview = await callProject('previewProjectWorkflow', { projectId, workflow })
       await callProject('setProjectWorkflow', { projectId, workflow, revision: preview.revision, confirmation: preview.confirmation })
     },
-    editTask(task) {
+    editTask(task, needsPublishDeadline = false) {
       this.failure = ''
       // #ifdef H5
       this.dialogOpener = document.activeElement
@@ -916,6 +915,7 @@ export default {
       this.dialog = {
         kind: 'task', title, id: task?.taskId, name: task?.title || '',
         status: task?.status, version: task?.version, plan: !task || editablePlan.includes(task.status), canExtend: ['in_progress', 'changes_requested'].includes(task?.status),
+        needsPublishDeadline,
         dueAt: task?.dueAt ? formatTime(task.dueAt) : '',
         plannedStartAt: task?.plannedStartAt ? formatTime(task.plannedStartAt) : '',
         assigneeUid: task?.assigneeUid || (this.personalProject ? this.viewerUid : ''),
@@ -928,7 +928,7 @@ export default {
         requireDeliveryMaterials: task?.requireDeliveryMaterials !== false,
         requestId: requestId()
       }
-      this.focusDialog('#new-task-title')
+      this.focusDialog(needsPublishDeadline ? '#task-due-time' : '#new-task-title')
     },
     pickAssignee(index) {
       this.dialog.assigneeUid = this.memberChoices[index].uid
@@ -982,6 +982,8 @@ export default {
       })
     },
     publish(task) {
+      if (this.busy || task.status !== 'draft') return
+      if (task.dueAt == null) return this.editTask(task, true)
       this.confirmDialog('发布任务', task.title, () => this.run(async () => {
         await callProject('publishTask', { taskId: task.taskId, version: task.version })
         await this.readProject(this.project.projectId)

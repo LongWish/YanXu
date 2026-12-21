@@ -415,7 +415,11 @@ test('drafts are private to managers and concurrent publishing only assigns once
   assert.equal((await invoke('worker', 'listProjectTasks', { projectId: 'p', includeDrafts: true })).errCode, 'FORBIDDEN')
   assert.equal((await invoke('worker', 'getTask', { taskId })).errCode, 'FORBIDDEN')
   assert.equal((await tasks.getProjectProgress('one', { projectId: 'p' })).total, 0)
-  assert.equal((await invoke('two', 'publishTask', { taskId, version: 1 })).errCode, 'INVALID_INPUT')
+  const rejected = await invoke('two', 'publishTask', { taskId, version: 1 })
+  assert.equal(rejected.errCode, 'INVALID_INPUT')
+  assert.equal(rejected.errMsg, '发布前请填写截止时间')
+  assert.equal(live.tasks[taskId].status, 'draft')
+  assert.equal(live.tasks[taskId].version, 1)
 
   task('before', 'draft')
   const changes = { title: '定稿', assigneeUid: 'worker', dueAt: 3000, deliverable: '图', acceptanceCriteria: '标注单位' }

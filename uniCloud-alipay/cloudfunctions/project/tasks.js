@@ -681,6 +681,7 @@ module.exports = {
       requireManager(actor)
       ensure(task.version === input.version, 'VERSION_CONFLICT', '任务已被更新，请刷新')
       ensure(task.status === 'draft', 'TASK_LOCKED', '只有草稿可以发布')
+      ensure(task.dueAt != null, 'INVALID_INPUT', '发布前请填写截止时间')
       await member(transaction, task.projectId, requiredText(task.assigneeUid, '任务执行人', 128))
       checkDeadline(timestamp(task.dueAt), project)
       checkSchedule(task.plannedStartAt, task.dueAt)
