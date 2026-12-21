@@ -48,6 +48,29 @@ function query(tables, name, filter) {
   return chain
 }
 
+function aggregateQuery(tables, name) {
+  let filter, group, limit
+  const chain = {
+    match: value => { filter = value; return chain },
+    group: value => { group = value; return chain },
+    limit: value => { limit = value; return chain },
+    end: async () => {
+      const { data } = await query(tables, name, filter).get()
+      const groups = new Map()
+      const [field, expected] = group.approved.sum.cond.if.eq
+      for (const row of data) {
+        const id = row[group._id.slice(1)]
+        const item = groups.get(id) || { _id: id, total: 0, approved: 0 }
+        item.total += group.total.sum
+        item.approved += row[field.slice(1)] === expected ? group.approved.sum.cond.then : group.approved.sum.cond.else
+        groups.set(id, item)
+      }
+      return { data: [...groups.values()].slice(0, limit) }
+    }
+  }
+  return chain
+}
+
 let live
 let conflictCount
 let queryLog
@@ -55,6 +78,7 @@ function source(tables, transactional) {
   return {
     collection(name) {
       return {
+        aggregate: () => aggregateQuery(tables, name),
         doc: id => ({
           get: async () => ({ data: structuredClone(tables[name][id] ?? null) }),
           update: async fields => Object.assign(tables[name][id], fields),
@@ -79,6 +103,7 @@ function source(tables, transactional) {
 
 const db = {
   command: {
+    aggregate: { sum: sum => ({ sum }), cond: cond => ({ cond }), eq: eq => ({ eq }) },
     in: values => ({ in: values }), eq: value => value, exists: value => ({ exists: value }),
     neq: value => ({ neq: value }), gt: value => ({ gt: value }), lte: value => ({ lte: value }),
     or: (...options) => ({ or: options })
@@ -158,6 +183,54 @@ function task(id, status, prerequisiteIds = [], dueAt = 1000) {
     dueAt, status, prerequisiteIds, version: 1, submissionCount: 0
   }
 }
+
+test('project completion follows current tasks and agrees for members, list pages and progress', async () => {
+  seed()
+  live.projects.empty = { ...live.projects.p, _id: 'empty', revision: 0 }
+  for (const uid of ['one', 'worker']) {
+    const _id = identifier('empty', uid)
+    live.project_members[_id] = { _id, projectId: 'empty', uid, role: uid === 'one' ? 'owner' : 'member', joinedAt: 2 }
+  }
+  reviewedTask('reviewed')
+  task('draft', 'draft')
+  task('removed', 'changes_requested')
+  live.tasks.removed.deletedAt = Date.now()
+  const list = async (uid, limit = 50, offset = 0) => {
+    const result = await invoke(uid, 'listMyProjects', { limit, offset })
+    assert.equal(result.errCode, 0)
+    return result.data
+  }
+  const completion = async expected => {
+    for (const uid of ['one', 'worker']) {
+      const { items } = await list(uid)
+      assert.equal(items.find(item => item.projectId === 'p').completed, expected)
+      const { data } = await invoke(uid, 'getProjectProgress', { projectId: 'p' })
+      assert.equal(data.completed, expected)
+    }
+  }
+
+  const { items, nextOffset } = await list('worker', 1)
+  assert.deepEqual(items.map(item => [item.projectId, item.completed]), [['empty', false]])
+  assert.equal(nextOffset, 1)
+  assert.deepEqual((await list('worker', 1, nextOffset)).items.map(item => [item.projectId, item.completed]), [['p', false]])
+  assert.deepEqual((await list('outsider')).items, [])
+  await completion(false)
+
+  const { data: preview } = await invoke('one', 'previewTaskRemoval', { taskId: 'draft' })
+  assert.equal((await invoke('one', 'deleteTask', preview)).errCode, 0)
+  await completion(true)
+
+  const { data: draft } = await invoke('one', 'createTask', { projectId: 'p', requestId: 'new-draft', title: '追加草稿', draft: true })
+  await completion(false)
+  const { data: newPreview } = await invoke('one', 'previewTaskRemoval', { taskId: draft.taskId })
+  assert.equal((await invoke('one', 'deleteTask', newPreview)).errCode, 0)
+  await completion(true)
+
+  const withdrawal = { taskId: 'reviewed', action: 'revoke_acceptance' }
+  const reviewPreview = await tasks.previewReviewChange('one', withdrawal)
+  assert.equal((await confirmChange('one', { ...withdrawal, reason: '重新检查报告' }, reviewPreview)).errCode, 0)
+  await completion(false)
+})
 
 test('project reference writes are idempotent, visible to members and independent of acceptance', async () => {
   seed()

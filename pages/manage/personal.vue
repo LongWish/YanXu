@@ -46,7 +46,8 @@
     </template>
 
     <personal-projects v-else-if="page === 'projects'" ref="personalProjects" :projects="projects" :project-id="projectId" :busy="busy"
-      @joined="joinedProject" @left="leftProject" @open-project="openProject" @filter-tasks="filterProject" @invite="$emit('invite', $event)" />
+      @joined="joinedProject" @left="leftProject" @open-project="openProject" @filter-tasks="filterProject"
+      @completion="(id, completed) => $emit('completion', id, completed)" @invite="$emit('invite', $event)" />
 
     <div v-else class="personal-layout personal-message-layout">
       <section class="personal-group" aria-label="站内消息列表">
@@ -82,7 +83,7 @@ import { callProject, listAll, dateParts, formatTime, notificationLabels, status
 export default {
   components: { WorkbenchSelect, WorkbenchDate, TaskDetail, PersonalProjects },
   props: { projects: { type: Array, required: true }, actor: String, uid: { type: String, required: true }, projectId: String, busy: Boolean },
-  emits: ['joined', 'left', 'project', 'invite', 'changed'],
+  emits: ['joined', 'left', 'project', 'invite', 'changed', 'completion'],
   data() {
     return {
       pages: [{ id: 'tasks', label: '我的任务' }, { id: 'projects', label: '我的项目' }, { id: 'messages', label: '站内消息' }],
@@ -139,11 +140,11 @@ export default {
       this.page = 'projects'
       if (focusJoin) this.$nextTick(() => this.$refs.personalProjects?.focusJoin())
     },
-    filterProject(projectId) {
+    filterProject(projectId, completed) {
       this.projectFilter = projectId
       this.date = ''
       this.search = ''
-      this.selectView('todo')
+      this.selectView(completed ? 'completed' : 'todo')
       this.focusSearch()
     },
     openProject(projectId, view) { this.$emit('project', projectId, view) },

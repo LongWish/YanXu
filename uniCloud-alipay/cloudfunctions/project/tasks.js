@@ -6,6 +6,7 @@ const { consumeUploads, createAttachmentMethods, requireAttachmentCount, submiss
 const { canStartAutomatically, checkTaskWorkflow, taskModes, taskWorkflow, taskWorkflowFields, taskWorkflowInput,
   workflowOf } = require('./workflow')
 const { requireReusableTarget } = require('./deletion-jobs')
+const { isProjectCompleted } = require('./project-completion')
 
 const managers = ['owner', 'admin']
 const activeStates = ['not_started', 'in_progress', 'changes_requested']
@@ -1188,6 +1189,7 @@ module.exports = {
       members[task.assigneeUid] = person
     }
     const total = Object.values(counts).reduce((sum, count) => sum + count, 0)
-    return { projectId, total, approved: counts.approved || 0, counts, overdue, byAssignee: Object.values(members) }
+    const approved = counts.approved || 0
+    return { projectId, total, approved, completed: isProjectCompleted(graph.size, approved), counts, overdue, byAssignee: Object.values(members) }
   }
 }

@@ -22,12 +22,17 @@
       </section>
       <section class="personal-group" aria-label="已加入的项目">
         <h2>已加入的项目 <span>{{ projects.length }}</span></h2>
-        <button v-for="item in projects" :key="item.projectId" class="personal-row" :aria-current="item.projectId === selectedId ? 'true' : 'false'" @click="inspect(item.projectId)">
+        <div v-if="projects.length" class="project-filters" role="group" aria-label="项目状态筛选">
+          <component :is="'button'" type="button" class="wb-control" :aria-pressed="!completedOnly" :disabled="leaving" @click="completedOnly = false">进行中 <span>{{ projects.length - completedCount }}</span></component>
+          <component :is="'button'" type="button" class="wb-control" :aria-pressed="completedOnly" :disabled="leaving" @click="completedOnly = true">已完成 <span>{{ completedCount }}</span></component>
+        </div>
+        <button v-for="item in visibleProjects" :key="item.projectId" class="personal-row" :aria-current="item.projectId === selectedId ? 'true' : 'false'" @click="inspect(item.projectId)">
           <span class="personal-row-title"><strong>{{ item.name }}</strong><small>{{ item.goal || '未填写项目目标' }}</small></span>
           <span><span class="role-label">{{ roleLabels[item.role] }}</span></span>
           <span class="personal-row-action">查看 →</span>
         </button>
         <p v-if="!projects.length" class="empty">当前没有加入的项目。</p>
+        <p v-else-if="!visibleProjects.length" class="empty">{{ completedOnly ? '暂无已完成的项目。' : '暂无进行中的项目。' }}</p>
       </section>
     </div>
     <aside class="personal-details" aria-label="项目详情">
@@ -49,7 +54,7 @@
         <p v-if="projectError" class="desk-error" role="alert">{{ projectError }} <button class="text-button" @click="inspect(selectedId)">重试</button></p>
         <div class="personal-project-actions">
           <button class="primary" :disabled="busy || joining || leaving" @click="$emit('open-project', selected.projectId, 'plan')">打开工作网络</button>
-          <button class="secondary" :disabled="leaving" @click="$emit('filter-tasks', selected.projectId)">查看我的任务</button>
+          <button class="secondary" :disabled="leaving" @click="$emit('filter-tasks', selected.projectId, selected.completed === true)">查看我的任务</button>
           <button v-if="canInvite" class="secondary" :disabled="busy" @click="$emit('invite', selected)">管理邀请码</button>
           <button v-if="selected.role !== 'member'" class="secondary" :disabled="busy" @click="$emit('open-project', selected.projectId, 'members')">管理成员</button>
           <button v-if="selected.role !== 'owner'" class="text-button danger-text" :disabled="busy || joining || leaving" @click="confirmLeaving = true">退出项目</button>
@@ -73,20 +78,33 @@ import { callProject, listAll, formatTime, roleLabels } from '@/services/project
 
 export default {
   props: { projects: { type: Array, required: true }, projectId: String, busy: Boolean },
-  emits: ['joined', 'left', 'open-project', 'filter-tasks', 'invite'],
+  emits: ['joined', 'left', 'open-project', 'filter-tasks', 'invite', 'completion'],
   data() {
     return {
-      roleLabels, selectedId: '', progress: null, members: [], readId: 0, inspecting: false, projectError: '',
+      roleLabels, completedOnly: false, selectedId: '', progress: null, members: [], readId: 0, inspecting: false, projectError: '',
       code: '', focusCode: false, joining: false, joinError: '', joinNotice: '',
       confirmLeaving: false, leaving: false, leaveError: ''
     }
   },
   computed: {
-    selected() { return this.projects.find(item => item.projectId === this.selectedId) },
+    completedCount() { return this.projects.filter(item => item.completed === true).length },
+    visibleProjects() { return this.projects.filter(item => (item.completed === true) === this.completedOnly) },
+    selected() { return this.visibleProjects.find(item => item.projectId === this.selectedId) },
     canInvite() { return this.selected?.role === 'owner' && this.selected.workflow?.preset !== 'personal' }
   },
-  mounted() {
-    if (this.projects.some(item => item.projectId === this.projectId)) this.inspect(this.projectId)
+  watch: {
+    visibleProjects: {
+      immediate: true,
+      handler(items) {
+        if (this.selected || this.leaving) return
+        const next = items.find(item => item.projectId === this.projectId) || items[0]
+        if (next) this.inspect(next.projectId)
+        else if (this.selectedId) {
+          this.readId++
+          this.selectedId = ''
+        }
+      }
+    }
   },
   methods: {
     formatTime,
@@ -96,7 +114,7 @@ export default {
       this.$refs.joinCode?.focus()
       // #endif
     },
-    async inspect(projectId) {
+    async inspect(projectId, showProjectGroup = false) {
       if (this.leaving) return
       this.selectedId = projectId
       this.progress = null
@@ -111,7 +129,14 @@ export default {
         listAll('listMembers', { projectId })
       ])
       if (request !== this.readId) return
-      if (results[0].status === 'fulfilled') this.progress = results[0].value
+      if (results[0].status === 'fulfilled') {
+        this.progress = results[0].value
+        this.$emit('completion', projectId, this.progress.completed)
+      }
+      if (showProjectGroup) {
+        const listed = this.projects.find(item => item.projectId === projectId)
+        this.completedOnly = (this.progress?.completed ?? listed?.completed) === true
+      }
       if (results[1].status === 'fulfilled') this.members = results[1].value
       this.projectError = results.filter(item => item.status === 'rejected').map(item => item.reason.message).join(' · ')
       this.inspecting = false
@@ -130,7 +155,9 @@ export default {
         this.$emit('joined', project)
         this.code = ''
         this.joinNotice = project.alreadyMember ? '你已加入「' + project.name + '」。' : '已加入「' + project.name + '」。'
-        this.inspect(project.projectId)
+        await this.$nextTick()
+        this.completedOnly = this.projects.some(item => item.projectId === project.projectId && item.completed === true)
+        await this.inspect(project.projectId, true)
       } catch (error) {
         this.joinError = error.code === 'INVITE_INVALID' ? '邀请码无效或已过期，请向组长获取新码。' : error.message
       } finally { this.joining = false }
@@ -159,6 +186,8 @@ export default {
 
 <style scoped>
 .personal-project-list { display: grid; gap: 12px; min-width: 0; }
+.project-filters { display: flex; flex-wrap: wrap; gap: 6px; padding: 9px 15px; border-bottom: 1px solid var(--border-soft); }
+.project-filters span { font-size: 11px; font-variant-numeric: tabular-nums; }
 .personal-context { padding: 13px 15px; }
 .personal-context h3 { margin-bottom: 8px; font-size: 14px; }
 .personal-context .small { margin-top: 9px; }

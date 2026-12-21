@@ -52,6 +52,25 @@
 .yx-final .project-list uni-button > span { overflow: hidden; text-overflow: ellipsis; }
 .yx-final .project-list uni-button:hover, .yx-final .project-list uni-button[aria-current="true"] { background: var(--soft); color: var(--accent-strong); }
 .yx-final .project-list p { padding: 4px 8px; }
+.yx-final .completed-projects-toggle {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  margin-top: 6px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+}
+.yx-final .completed-projects-toggle:hover { background: var(--soft); color: var(--accent-strong); }
+.yx-final .completed-projects-count { font-variant-numeric: tabular-nums; }
 .yx-final .sidebar-foot { height: 62px; border-top: 1px solid var(--border-soft); gap: 10px; }
 .yx-final .sidebar-foot .account-text { display: grid; gap: 1px; white-space: nowrap; }
 .yx-final .sidebar-foot strong { font-size: 12px; font-weight: 650; }

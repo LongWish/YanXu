@@ -36,7 +36,7 @@
         </view>
         <personal-desk v-else-if="tab === 'personal'" ref="personalDesk" :key="refreshId" :projects="projects" :actor="actorName" :uid="viewerUid"
           :project-id="project?.projectId" :busy="busy" @joined="personalJoined" @left="personalLeft" @project="switchProject"
-          @invite="newInvite" @changed="updateTaskViews($event, false)" />
+          @invite="newInvite" @completion="setProjectCompletion" @changed="updateTaskViews($event, false)" />
         <section v-else-if="tab === 'detail' && detailId" class="detail-view">
           <button class="secondary" type="button" @click="backFromTask">← {{ detailBackTitle }}</button>
           <task-detail :key="detailId" :id="detailId" :requested-version="detailVersion" :uid="viewerUid"
@@ -425,6 +425,7 @@ export default {
     unreadActivityCount() { return this.activity.filter(row => !row.readAt).length },
     messages() { return this.unread ? this.activity.filter(row => !row.readAt) : this.activity },
     myReviews() { return this.reviews.filter(row => row.canReview) },
+    defaultProject() { return this.projects.find(item => item.completed !== true) || this.projects[0] },
     published() { return this.tasks.filter(task => task.status !== 'draft') },
     detailBackTitle() { return this.tabs.find(item => item.id === this.detailBack)?.title || '工作台' },
     batchAction() { return this.batchActions[this.batchActionIndex].id },
@@ -563,7 +564,7 @@ export default {
     personalJoined(project) {
       const { alreadyMember, ...item } = project
       if (this.projects.some(row => row.projectId === item.projectId)) {
-        this.projects = this.projects.map(row => row.projectId === item.projectId ? item : row)
+        this.projects = this.projects.map(row => row.projectId === item.projectId ? { ...row, ...item } : row)
       } else {
         this.projects = [...this.projects, item]
       }
@@ -574,7 +575,7 @@ export default {
       this.projects = this.projects.filter(item => item.projectId !== projectId)
       if (this.project?.projectId !== projectId) return
       Object.assign(this, { project: null, tasks: [], reviews: [], members: [], formerMembers: [], progress: null, selectedId: '' })
-      if (this.projects.length) return this.run(() => this.readProject(this.projects[0].projectId), '正在读取项目…')
+      if (this.defaultProject) return this.run(() => this.readProject(this.defaultProject.projectId), '正在读取项目…')
     },
     leave() {
       const projectId = this.project.projectId
@@ -583,7 +584,7 @@ export default {
         this.project = null
         this.members = []; this.tasks = []; this.reviews = []
         await this.readProjects()
-        if (this.projects.length) await this.readProject(this.projects[0].projectId)
+        if (this.defaultProject) await this.readProject(this.defaultProject.projectId)
         this.tab = 'personal'
       }))
     },
@@ -715,6 +716,17 @@ export default {
     updateTaskViews(projectId, remountPersonal = true) {
       if (remountPersonal) this.refreshId++
       if (projectId === this.project?.projectId) return this.run(() => this.readProject(projectId))
+      if (this.projects.some(item => item.projectId === projectId)) {
+        return this.run(async () => {
+          const { completed } = await callProject('getProjectProgress', { projectId })
+          this.setProjectCompletion(projectId, completed)
+        })
+      }
+    },
+    setProjectCompletion(projectId, completed) {
+      if (typeof completed !== 'boolean') return
+      const item = this.projects.find(row => row.projectId === projectId)
+      if (item) item.completed = completed
     },
     memberCount(uid, status) { return this.progress?.byAssignee?.find(item => item.uid === uid)?.counts?.[status] || 0 },
     async run(work, pendingLabel = '正在处理…') {
@@ -737,7 +749,7 @@ export default {
       if (!this.viewerUid) { this.project = null; this.selectedId = ''; this.failure = ''; return Promise.resolve() }
       return this.run(async () => {
         await this.readProjects()
-        const next = this.projects.find(item => item.projectId === this.project?.projectId) || this.projects[0]
+        const next = this.projects.find(item => item.projectId === this.project?.projectId) || this.defaultProject
         if (next) await this.readProject(next.projectId)
         else { this.project = null; this.selectedId = ''; this.tasks = []; this.members = []; this.reviews = [] }
         this.projectsReady = true
@@ -790,6 +802,7 @@ export default {
         manager ? listAll('listPendingReviews', query) : [], callProject('getProjectProgress', query)
       ])
       Object.assign(this, { project, members, tasks, reviews, progress, formerMembers: [], memberRejoinNotice: null })
+      this.setProjectCompletion(projectId, progress.completed)
       const prior = uni.getStorageSync('yx-order:' + this.layoutKey)
       const order = Array.isArray(prior) ? prior.filter(id => tasks.some(task => task.taskId === id)) : []
       this.localOrder = [...order, ...tasks.map(task => task.taskId).filter(id => !order.includes(id))]
@@ -1132,7 +1145,7 @@ export default {
     syncInvitedProject(projectId) {
       return this.run(async () => {
         const project = await callProject('getProject', { projectId })
-        this.projects = this.projects.map(item => item.projectId === projectId ? project : item)
+        this.projects = this.projects.map(item => item.projectId === projectId ? { ...item, ...project } : item)
         if (this.project?.projectId === projectId) this.project = project
         if (project.role !== 'owner' && this.inviteProject?.projectId === projectId) this.inviteProject = null
       }, '正在更新项目信息…')
@@ -1143,7 +1156,7 @@ export default {
         await callProject(method, { projectId, uid: member.uid, ...data })
         await this.readProjects()
         if (this.projects.some(item => item.projectId === projectId)) await this.readProject(projectId)
-        else if (this.projects.length) await this.readProject(this.projects[0].projectId)
+        else if (this.defaultProject) await this.readProject(this.defaultProject.projectId)
         else { this.project = null; this.selectedId = '' }
       })
     },
@@ -1338,7 +1351,7 @@ export default {
         this.selectedId = ''
         this.tasks = []; this.members = []; this.reviews = []
         await this.readProjects()
-        if (this.projects.length) await this.readProject(this.projects[0].projectId)
+        if (this.defaultProject) await this.readProject(this.defaultProject.projectId)
         this.tab = 'personal'
       })
     }

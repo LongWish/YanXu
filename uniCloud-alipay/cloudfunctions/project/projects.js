@@ -6,6 +6,7 @@ const {
 } = require('./db')
 const { preferenceCollection, taskModes, userWorkflow, workflowInput, workflowOf } = require('./workflow')
 const { requireReusableTarget } = require('./deletion-jobs')
+const { completedProjects } = require('./project-completion')
 
 function projectFields({ name, goal }) {
   return {
@@ -116,7 +117,9 @@ module.exports = {
       const project = await getDoc(db, 'projects', row.projectId)
       return project && !project.deletedAt && projectView(project, row.role)
     }))
-    return { items: items.filter(Boolean), nextOffset: result.nextOffset }
+    const visible = items.filter(Boolean)
+    const completed = await completedProjects(visible.map(item => item.projectId))
+    return { items: visible.map(item => ({ ...item, completed: completed.has(item.projectId) })), nextOffset: result.nextOffset }
   },
 
   async getProject(uid, { projectId }) {

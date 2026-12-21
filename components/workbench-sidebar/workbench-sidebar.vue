@@ -25,12 +25,29 @@
           <i class="icon icon-project"></i><span>切换项目</span><i class="wb-chevron" aria-hidden="true"></i>
         </button>
         <div id="sidebar-project-list" class="project-list-reveal" :class="{ 'is-open': projectListOpen }" :inert="projectListOpen ? undefined : true" :aria-hidden="!projectListOpen">
-          <div class="project-list-clip"><div class="project-list">
-          <button v-for="item in projects" :key="item.projectId" :title="item.name" :aria-current="tab !== 'personal' && projectId === item.projectId ? 'true' : 'false'" :disabled="busy" @click="$emit('select-project', item.projectId)">
-            <span>{{ item.name }}</span><small>{{ roleLabels[item.role] }}</small>
-          </button>
-          <p v-if="!projects.length" class="muted small">暂无项目</p>
-          </div></div>
+          <div class="project-list-clip">
+            <div class="project-list">
+              <template v-for="group in projectGroups" :key="group.id">
+                <component :is="'button'" v-if="group.id === 'completed'" class="completed-projects-toggle" type="button"
+                  :aria-expanded="completedOpen" aria-controls="sidebar-completed-projects" @click="completedOpen = !completedOpen">
+                  <span>已完成项目</span><span class="completed-projects-count">{{ group.items.length }}</span><i class="wb-chevron" aria-hidden="true"></i>
+                </component>
+                <div :id="group.id === 'completed' ? 'sidebar-completed-projects' : undefined"
+                  :class="{ 'project-list-reveal': group.id === 'completed', 'is-open': completedOpen }"
+                  :inert="group.id === 'completed' && !completedOpen ? true : undefined"
+                  :aria-hidden="group.id === 'completed' && !completedOpen ? true : undefined">
+                  <div :class="{ 'project-list-clip': group.id === 'completed' }">
+                    <button v-for="item in group.items" :key="item.projectId" :title="item.name"
+                      :aria-current="tab !== 'personal' && projectId === item.projectId ? 'true' : 'false'" :disabled="busy"
+                      @click="$emit('select-project', item.projectId)">
+                      <span>{{ item.name }}</span><small>{{ roleLabels[item.role] }}</small>
+                    </button>
+                  </div>
+                </div>
+              </template>
+              <p v-if="!projects.length" class="muted small">暂无项目</p>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -70,9 +87,15 @@ export default {
     reviewCount: Number
   },
   emits: ['toggle', 'create', 'search', 'navigate', 'projects', 'select-project', 'account', 'join', 'password', 'logout'],
-  data() { return { roleLabels } },
+  data() { return { roleLabels, completedOpen: false } },
   computed: {
-    projectListOpen() { return this.expanded && !this.collapsed }
+    projectListOpen() { return this.expanded && !this.collapsed },
+    projectGroups() {
+      return [
+        { id: 'active', items: this.projects.filter(project => project.completed !== true) },
+        { id: 'completed', items: this.projects.filter(project => project.completed === true) }
+      ].filter(group => group.items.length)
+    }
   }
 }
 </script>
