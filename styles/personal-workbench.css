@@ -24,9 +24,7 @@
 .yx-final .personal-nav [aria-current="page"] { background: var(--soft); color: var(--accent-strong); border-color: var(--accent-border); }
 .yx-final .personal-views .view-count { font-size: 11px; color: var(--muted); }
 .yx-final .personal-filters { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; margin: 12px 0 14px; }
-.yx-final .personal-filters > uni-input { width: 158px; height: 34px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--paper); color: var(--ink); font-size: 13px; }
-.yx-final .personal-filters > uni-input :focus-visible {outline:none}
-.yx-final .personal-filters > uni-input:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 2px var(--tint); }
+.yx-final .personal-filters > .wb-input { width: 180px; max-width: 100%; }
 .yx-final .personal-message-layout h2 > .wb-control { margin-left: auto; }
 .yx-final .message-unread .personal-row-title strong { color: var(--accent-strong); }
 .yx-final .desk-error { color: var(--danger); background: var(--danger-bg); padding: 8px 10px; margin-bottom: 10px; border-radius: 7px; overflow-wrap: anywhere; }

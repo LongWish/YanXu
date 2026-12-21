@@ -270,24 +270,6 @@
 .yx-final .edge-selection { display: flex; align-items: center; gap: 10px; color: var(--ink); }
 .yx-final .edge-selection span { overflow-wrap: anywhere; }
 .yx-final .edge-selection .danger { padding-block: 4px; }
-.yx-final .canvas-dock {
-  position: absolute;
-  left: 12px;
-  bottom: 13px;
-  z-index: 3;
-  display: flex;
-  gap: 6px;
-  padding: 4px;
-  background: var(--paper);
-  border: 1px solid var(--accent-border);
-  border-radius: 8px;
-  box-shadow: 0 4px 14px #234b3221;
-}
-.yx-final .canvas-dock uni-button:not(.select-trigger) { padding: 3px 7px; border: 0; border-radius: 5px; background: none; font-size: 12px; }
-.yx-final .canvas-dock uni-button:not(.select-trigger):hover:not(:disabled) { color: var(--accent); background: var(--soft); }
-.yx-final .zoom-tools { display: flex; align-items: center; padding-left: 4px; border-left: 1px solid var(--line); }
-.yx-final .zoom-tools uni-button { font-size: 15px; }
-.yx-final .zoom-tools output { text-align: center; min-width: 39px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .yx-final .minimap {
   position: absolute;
   bottom: 13px;
@@ -768,15 +750,6 @@
 }
 .yx-final .graph-stage:is([data-effect="still"], [data-effect="motion"]) .tracing .node:not(.on-path, .edge-endpoint, :hover, :focus-within) {
   box-shadow: none;
-}
-.yx-final .canvas-effect {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  padding: 0 3px 0 7px;
-  border-left: 1px solid var(--line);
-  color: var(--muted);
-  font-size: 12px;
 }
 .yx-final .identity-picker { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); font-size: 12px; }
 .yx-final .identity-picker uni-picker { max-width: 170px; padding: 5px 8px; background: var(--paper); border: 1px solid var(--line); border-radius: 7px; color: var(--ink); }

@@ -134,7 +134,7 @@
               </header>
               <section v-if="taskPaneView === 'list'" id="task-pane-index" class="task-list pane-in" aria-label="任务索引">
                 <div class="list-tools">
-                  <input id="workbench-task-search" ref="taskSearch" v-model="taskQuery" class="task-search" placeholder="搜索任务、执行人"
+                  <input id="workbench-task-search" ref="taskSearch" v-model="taskQuery" class="wb-input task-search" placeholder="搜索任务、执行人"
                     aria-label="搜索任务、执行人" @confirm="selectFirstTask" />
                   <workbench-select v-model="taskFilterIndex" :options="taskFilters" label-key="label" label="任务状态" appearance="compact" />
                   <output class="task-count" aria-live="polite">{{ visibleTasks.length }} / {{ tasks.length }}</output>
@@ -277,11 +277,7 @@
             :disabled="busy || availableWorkflows.length === 1" @update:model-value="selectProjectWorkflow" />
           <workflow-options v-model="dialog.workflow" project-level :personal="dialog.workflow.preset === 'personal'" :disabled="busy" />
           <text v-if="dialog.id" class="hint">这里设置新任务的默认开工和审核方式。已有任务可单独调整。</text>
-          <template v-if="dialog.id">
-            <text class="label">复核策略</text>
-            <workbench-select :options="policies" label-key="title" label="复核策略" :model-value="policyIndex"
-              :disabled="busy" @update:model-value="dialog.policy = policies[$event].id" />
-          </template>
+          <recheck-policy-options v-if="dialog.id" v-model="dialog.policy" :disabled="busy" />
           <view class="toolbar dialog-actions"><button v-if="dialog.id && owner" class="wb-control is-danger" :disabled="busy" @click="deleteProject">删除项目</button><button class="primary" :disabled="busy" @click="saveProject">保存项目</button></view>
         </template>
         <template v-else-if="dialog.kind === 'task'">
@@ -333,9 +329,12 @@
           <text class="label">变更原因</text><textarea class="input" v-model="dialog.reason" maxlength="4000" @input="dialog.preview = null" />
           <view v-if="dialog.preview" class="record">
             <text class="section-title">影响范围</text>
-            <text v-for="item in dialog.preview.impacts" :key="item.taskId" class="muted">{{ item.title }} · {{ statusLabels[item.fromStatus] || item.fromStatus }} → {{ statusLabels[item.toStatus] || item.toStatus }}</text>
+            <view v-for="item in dialog.preview.impacts" :key="item.taskId" class="muted">
+              <text>{{ item.title }} · {{ statusLabels[item.fromStatus] || item.fromStatus }}<template v-if="item.fromStatus !== item.toStatus"> → {{ statusLabels[item.toStatus] || item.toStatus }}</template></text>
+              <text v-if="item.blockingTaskIds?.length" class="hint">等待前置通过：{{ item.blockingTaskIds.map(id => taskNames[id] || '未加载的任务').join('、') }}</text>
+            </view>
             <text v-if="!dialog.preview.impacts.length" class="hint">没有受影响的成果状态。</text>
-            <text v-if="!dialog.preview.canConfirm" class="hint">此变更须由项目组长确认。</text>
+            <text v-if="!dialog.preview.canConfirm" class="hint">变更尚未生效。请项目组长在自己的工作台按相同内容重新预览并确认。</text>
           </view>
           <view class="toolbar dialog-actions">
             <button class="wb-control" :disabled="busy" @click="previewRisk">预览影响</button>
@@ -394,6 +393,7 @@ import WorkbenchSelect from '@/components/workbench-select/workbench-select.vue'
 import TaskInspector from '@/components/task-inspector/task-inspector.vue'
 import TaskDetail from '@/components/task-detail/task-detail.vue'
 import WorkflowOptions from '@/components/workflow-options/workflow-options.vue'
+import RecheckPolicyOptions from '@/components/recheck-policy-options/recheck-policy-options.vue'
 import PlanGraph from '@/components/plan-graph/plan-graph.vue'
 import MemberAvatar from '@/components/member-avatar/member-avatar.vue'
 import { dateParts, notificationLabels, callProject, listAll, requestId, statusLabels, roleLabels, formatTime, memberDirectory, workflowPresets, workflowSettings } from '@/services/project.js'
@@ -419,7 +419,7 @@ function valuesBy(items, key, value) {
 }
 
 export default {
-  components: { WorkbenchInvite, WorkbenchLoading, WorkbenchSidebar, WorkbenchSelect, PersonalDesk, TaskInspector, TaskDetail, PlanGraph, MemberAvatar, WorkflowOptions },
+  components: { WorkbenchInvite, WorkbenchLoading, WorkbenchSidebar, WorkbenchSelect, PersonalDesk, TaskInspector, TaskDetail, PlanGraph, MemberAvatar, WorkflowOptions, RecheckPolicyOptions },
   data() {
     return {
       tabs: [
@@ -437,7 +437,6 @@ export default {
       preference:workflowSettings(), preferenceReady:false, preferenceLoading:false,
       taskDate:'', onlyMine:false, localOrder:[], checked:[], batchMode:false, batchActionIndex:0,
       batchActions:[{ id:'withdraw_publication', label:'撤回派发' }, { id:'revoke_acceptance', label:'撤回验收' }],
-      policies: [{ id: 'preserve', title: '一级 · 保留原通过结果' }, { id: 'automatic', title: '二级 · 受影响成果进入复核' }, { id: 'owner_confirmation', title: '三级 · 组长确认后进入复核' }],
       projects: [], project: null, tasks: [], reviews: [], members: [], formerMembers: [], progress: null, inviteProject: null,
       deletedProjects: [], deletedTasks: [], purgeJob: null,
       sidebarCollapsed: false, taskPaneOpen: false, taskPaneView: 'detail', taskQuery: '', taskFilterIndex: 0,
@@ -504,7 +503,6 @@ export default {
     reviewerChoices() { return this.members.filter(member => member.uid !== this.dialog?.assigneeUid && ['owner', 'admin'].includes(member.role)) },
     restoreMemberChoices() { return [{ uid: '', nickname: '沿用原执行人' }, ...this.members] },
     handoffChoices() { return this.members.filter(member => member.uid !== this.selected?.assigneeUid) },
-    policyIndex() { return Math.max(0, this.policies.findIndex(item => item.id === this.dialog?.policy)) },
     personalProject() { return this.project?.workflow?.preset === 'personal' },
     availableWorkflows() {
       return this.dialog?.id ? workflowPresets.filter(item => (item.id === 'personal') === this.personalProject) : workflowPresets

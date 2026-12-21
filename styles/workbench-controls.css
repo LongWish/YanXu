@@ -7,10 +7,17 @@
   font-weight: 650;
 }
 .yx-final .primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-.yx-final .primary:hover { background: var(--accent-strong); }
-.yx-final .secondary:hover:not(:disabled) { background: var(--soft); color: var(--accent-strong); }
+.yx-final .primary:hover:not(:disabled, [disabled]) { background: var(--accent-strong); }
+.yx-final .secondary:hover:not(:disabled, [disabled]) { background: var(--soft); color: var(--accent-strong); }
 .yx-final .danger { background: var(--danger-bg); border-color: var(--danger-line); color: var(--danger); }
-.yx-final .danger:hover { background: var(--danger-hover); }
+.yx-final .danger:hover:not(:disabled, [disabled]) { background: var(--danger-hover); }
+.yx-final :is(.primary, .secondary, .danger):is(:disabled, [disabled]) {
+  background: var(--raised);
+  border-color: var(--line);
+  color: var(--muted);
+  opacity: 1;
+  cursor: not-allowed;
+}
 .yx-final .text-button { background: transparent; padding: 3px 0; border: 0; color: var(--accent); font-size: 13px; }
 .yx-final .text-button:hover:not(:disabled) { text-decoration: underline; }
 .yx-final .danger-text { color: var(--danger); }
@@ -42,6 +49,23 @@
 .yx-final .wb-control[aria-pressed="true"] { background: var(--soft); border-color: var(--accent-border); color: var(--accent-strong); }
 .yx-final .wb-control.is-danger { color: var(--danger); }
 .yx-final .wb-control.is-danger:hover:not(:disabled) { background: var(--danger-bg); border-color: var(--danger-line); color: var(--danger); }
+
+.yx-final .wb-input {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--raised);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.yx-final .wb-input::placeholder, .yx-final .wb-input .uni-input-placeholder { color: var(--muted); opacity: 1; }
+.yx-final .wb-input:focus-within { outline: none; border-color: var(--accent-line); box-shadow: 0 0 0 2px var(--tint); }
+.yx-final .wb-input input:focus-visible { outline: none; }
 
 .yx-final .wb-chevron {
   display: inline-block;

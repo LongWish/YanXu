@@ -6,12 +6,12 @@
         <div class="personal-join">
           <div id="personal-join-code" class="personal-join-field">
             <!-- #ifdef H5 -->
-            <component :is="'input'" ref="joinCode" class="project-invite-input" type="text" :value="code" :disabled="joining"
+            <component :is="'input'" ref="joinCode" class="wb-input" type="text" :value="code" :disabled="joining"
               aria-label="项目邀请码" placeholder="输入组长发来的邀请码" autocomplete="off" maxlength="128"
               @input="code = $event.target.value" @keydown.enter.prevent="join" />
             <!-- #endif -->
             <!-- #ifndef H5 -->
-            <input v-model="code" class="project-invite-input" :focus="focusCode" :disabled="joining"
+            <input v-model="code" class="wb-input" :focus="focusCode" :disabled="joining"
               aria-label="项目邀请码" placeholder="输入组长发来的邀请码" maxlength="128" @blur="focusCode = false" @confirm="join" />
             <!-- #endif -->
           </div>
@@ -164,9 +164,6 @@ export default {
 .personal-context .small { margin-top: 9px; }
 .personal-join { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .personal-join-field { flex: 1 1 170px; min-width: 0; }
-.project-invite-input { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--raised); color: var(--ink); font: inherit; }
-.project-invite-input:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 2px var(--tint); }
-.project-invite-input:focus-visible, .project-invite-input :focus-visible { outline: none; }
 .personal-context .desk-error, .personal-details .desk-error { margin: 9px 0 0; }
 .project-goal { white-space: pre-wrap; overflow-wrap: anywhere; }
 .personal-member-list, .personal-project-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }

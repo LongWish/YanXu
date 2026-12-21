@@ -54,16 +54,15 @@
         </view>
       </view>
     </view>
-      <view class="canvas-dock">
-        <button id="fit" @click="fit">适应画布</button>
-        <view class="zoom-tools">
-          <button aria-label="缩小画布" :disabled="zoom <= .35" @click="setZoom(zoom - .1)">−</button>
-          <output @click="setZoom(1)">{{ Math.round(zoom * 100) }}%</output>
-          <button aria-label="放大画布" :disabled="zoom >= 2" @click="setZoom(zoom + .1)">+</button>
+      <view class="canvas-dock" role="group" aria-label="画布工具">
+        <component :is="'button'" type="button" id="fit" class="wb-control is-quiet" @click="toggleFit">{{ canResetFit ? '还原 100%' : '适应画布' }}</component>
+        <view class="zoom-tools" role="group" aria-label="画布缩放">
+          <component :is="'button'" type="button" class="wb-control is-quiet zoom-step" aria-label="缩小画布" :disabled="zoom <= .35" @click="setZoom(zoom - .1)">−</component>
+          <component :is="'button'" type="button" class="wb-control is-quiet zoom-value" :aria-label="'当前缩放 ' + zoomPercent + '%，恢复 100%'" @click="setZoom(1)">{{ zoomPercent }}%</component>
+          <component :is="'button'" type="button" class="wb-control is-quiet zoom-step" aria-label="放大画布" :disabled="zoom >= 2" @click="setZoom(zoom + .1)">+</component>
         </view>
-        <view class="canvas-effect"><span>浮层</span>
-          <workbench-select :options="effects" label-key="name" label="画布浮层" appearance="compact" :model-value="effect" @update:model-value="changeEffect" />
-        </view>
+        <component :is="'button'" type="button" class="wb-control is-quiet canvas-effect" :aria-label="'画布浮层：' + effects[effect].name + '，切换到' + effects[nextEffect].name"
+          :title="'切换到' + effects[nextEffect].name" @click="cycleEffect">浮层 · {{ effects[effect].name }}</component>
       </view>
       <button class="minimap" type="button" aria-label="在小地图定位画布" @click="minimapNavigate">
         <b v-for="node in diagram.nodes" :key="node.task.taskId" :class="{current:node.task.taskId === selectedId}" :style="mapRect(96+node.x*zoom,72+node.y*zoom,nodeWidth*zoom,nodeHeight*zoom)"></b>
@@ -94,7 +93,6 @@ import { exampleLayout } from '@/services/example-projects.mjs'
 import { acceptsDependencies, arrangeTaskPositions, checkDependency, orderTaskLayers, taskLayers } from '@/services/task-network.mjs'
 import { statusLabels, formatTime } from '@/services/project.js'
 import MemberAvatar from '@/components/member-avatar/member-avatar.vue'
-import WorkbenchSelect from '@/components/workbench-select/workbench-select.vue'
 
 const nodeWidth = 204
 const nodeHeight = 102
@@ -170,7 +168,7 @@ function curve(x,y,toX,toY) {
 }
 
 export default {
-  components: { MemberAvatar, WorkbenchSelect },
+  components: { MemberAvatar },
   props: {
     tasks: { type: Array, required: true },
     names: { type: Object, required: true },
@@ -187,7 +185,7 @@ export default {
       statusLabels, nodeWidth, nodeHeight, positions: {}, alignment: { x: null, y: null },
       tracing:false, frame:{x:0,y:0,width:0,height:0},
       effect: 0, graphNotice: '', portTarget: '', effects:[{id:'motion',name:'动态'},{id:'still',name:'静态'},{id:'off',name:'关闭'}],
-      zoom: 1, chosenEdge: '', portSource: '', pointer: null, stopDrag: null, suppressClick: false,
+      zoom: 1, fitActive: false, chosenEdge: '', portSource: '', pointer: null, stopDrag: null, suppressClick: false,
       draggingId: '', layoutTarget: null, layoutFrame: 0, undoStack: [], redoStack: [],
       locatedId: '', snapEnabled: true, panning: false, saveStatus: 'auto'
     }
@@ -260,6 +258,9 @@ export default {
     connection() {
       return this.portSource && this.portTarget ? checkDependency(this.tasks, this.portSource, this.portTarget) : {}
     },
+    zoomPercent() { return Math.round(this.zoom * 100) },
+    canResetFit() { return this.fitActive && this.zoomPercent < 100 },
+    nextEffect() { return (this.effect + 1) % this.effects.length },
     previewStyle() { return this.pointer && curve(...this.pointer) }
   },
   mounted() {
@@ -270,7 +271,10 @@ export default {
     else if (matchMedia('(prefers-reduced-motion: reduce)').matches) this.effect = 1
     const viewport = this.element('viewport')
     if (typeof ResizeObserver !== 'undefined') {
-      this.observer = new ResizeObserver(this.measure)
+      this.observer = new ResizeObserver(() => {
+        this.measure()
+        if (this.fitActive) this.fit()
+      })
       this.observer.observe(viewport)
     }
     this.measure()
@@ -336,9 +340,9 @@ export default {
       this.graphNotice = ''
       this.$emit('disconnect', edge.fromId, edge.target.taskId)
     },
-    changeEffect(effect) {
-      this.effect = effect
-      uni.setStorageSync('yx-canvas-effect', effect)
+    cycleEffect() {
+      this.effect = this.nextEffect
+      uni.setStorageSync('yx-canvas-effect', this.effect)
     },
     minimapNavigate(event) {
       const viewport = this.element('viewport')
@@ -378,6 +382,7 @@ export default {
       const viewport = this.element('viewport')
       const board = this.element('board')
       if (this.stopDrag) return
+      this.fitActive = false
       const zoom = Math.max(0.35, Math.min(2, Math.round(value * 100) / 100))
       if (!viewport?.scrollTo || !board) { this.zoom = zoom; return }
       anchorX ??= viewport.clientWidth / 2
@@ -387,10 +392,15 @@ export default {
       this.zoom = zoom
       this.$nextTick(() => viewport.scrollTo(board.offsetLeft+x*this.zoom-anchorX, board.offsetTop+y*this.zoom-anchorY))
     },
+    toggleFit() {
+      if (this.canResetFit) this.setZoom(1)
+      else this.fit()
+    },
     fit() {
       const viewport = this.element('viewport')
       if (this.stopDrag) return
-      if (!viewport?.clientWidth) { this.zoom = 1; return }
+      if (!viewport?.clientWidth) return
+      this.fitActive = true
       this.zoom = Math.max(0.35, Math.min(1, (viewport.clientWidth - 48) / this.diagram.width, (viewport.clientHeight - 76) / this.diagram.height))
       this.$nextTick(() => this.centerView(this.diagram.width / 2, this.diagram.height / 2, false))
     },
@@ -686,6 +696,32 @@ export default {
 
 .layout-actions{display:flex;gap:5px;align-items:center}
 .layout-actions .wb-control{min-height:26px;padding:3px 7px;font-size:12px}
+
+.graph-stage { container: graph-stage / inline-size; }
+.canvas-dock {
+  position: absolute;
+  left: 12px;
+  bottom: 13px;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 24px);
+  padding: 4px;
+  border: 1px solid var(--accent-border);
+  border-radius: 9px;
+  background: var(--paper);
+  box-shadow: 0 4px 14px var(--canvas-float-shadow);
+}
+.canvas-dock .wb-control { padding: 3px 6px; font-size: 12px; white-space: nowrap; }
+.canvas-dock .wb-control[disabled] { background: transparent; border-color: transparent; color: var(--muted); opacity: .48; cursor: not-allowed; }
+.canvas-dock #fit { min-width: 77px; color: var(--ink); }
+.canvas-dock .canvas-effect { min-width: 77px; }
+.zoom-tools { display: flex; align-items: center; padding-inline: 3px; border-inline: 1px solid var(--line); }
+.zoom-tools .zoom-step { width: 26px; padding-inline: 0; font-size: 15px; }
+.zoom-tools .zoom-value { min-width: 44px; padding-inline: 2px; font-variant-numeric: tabular-nums; }
+@container graph-stage (max-width: 430px) { .minimap { display: none; } }
 
 .viewport{user-select:none}
 .node-body,.port{touch-action:none}
