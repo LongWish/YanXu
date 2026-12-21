@@ -916,8 +916,9 @@
   border-radius: 14px !important;
   box-shadow: 0 14px 34px var(--canvas-float-shadow), 0 0 0 3px var(--tint);
   --uni-picker-arrow-color: var(--accent);
+  color: var(--ink);
 }
-.uni-selector-select .uni-picker-custom { width: 200px !important; max-width: calc(100vw - 24px); }
+.uni-selector-select .uni-picker-custom { width: auto !important; min-width: 108px; max-width: 200px; }
 .uni-picker-container .uni-picker-header {
   display: flex;
   justify-content: flex-end;
