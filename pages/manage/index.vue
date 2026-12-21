@@ -20,8 +20,8 @@
       </div>
       <workbench-loading v-if="busy" :label="pendingLabel" />
     </header>
-        <view v-if="failure && !dialog" class="error" role="alert">{{ failure }}</view>
-        <view v-if="!sessionReady || (busy && !projectsReady)" class="panel empty initial-load" aria-hidden="true">
+        <view v-if="failure && !dialog && tab !== 'account'" class="error" role="alert">{{ failure }}</view>
+        <view v-if="!sessionReady || (busy && !projectsReady && tab !== 'account')" class="panel empty initial-load" aria-hidden="true">
           <span></span><span></span>
         </view>
         <view v-else-if="!viewerUid" class="panel empty">
@@ -29,20 +29,14 @@
           <text class="muted">请点击左下角头像登录，登录后即可管理项目。</text>
           <button class="primary" @click="goAccount">去登录</button>
         </view>
+        <workbench-account v-else-if="tab === 'account'" :key="viewerUid" :uid="viewerUid" :name="actorName" :busy="busy"
+          @join="showPersonalJoin" @password="changePassword" @logout="signOut" />
         <view v-else-if="!projectsReady && failure" class="panel empty">
           <button class="wb-control" @click="load">重新读取项目</button>
         </view>
         <personal-desk v-else-if="tab === 'personal'" ref="personalDesk" :key="refreshId" :projects="projects" :actor="actorName" :uid="viewerUid"
           :project-id="project?.projectId" :busy="busy" @joined="personalJoined" @left="personalLeft" @project="switchProject"
           @invite="newInvite" @changed="updateTaskViews($event, false)" />
-        <section v-else-if="tab === 'account'" class="account-view">
-          <div class="personal-heading"><div><h1>我的账户</h1><p class="muted">{{ actorName }}</p></div></div>
-          <div class="account-actions">
-            <button class="secondary" :disabled="busy" @click="showPersonalJoin">加入项目</button>
-            <button class="secondary" :disabled="busy" @click="changePassword">修改密码</button>
-            <button class="secondary" :disabled="busy" @click="signOut">退出登录</button>
-          </div>
-        </section>
         <section v-else-if="tab === 'detail' && detailId" class="detail-view">
           <button class="secondary" type="button" @click="backFromTask">← {{ detailBackTitle }}</button>
           <task-detail :key="detailId" :id="detailId" :requested-version="detailVersion" :uid="viewerUid"
@@ -361,6 +355,7 @@ import WorkbenchInvite from '@/components/workbench-invite/workbench-invite.vue'
 import WorkbenchLoading from '@/components/workbench-loading/workbench-loading.vue'
 import PersonalDesk from './personal.vue'
 import WorkbenchSidebar from '@/components/workbench-sidebar/workbench-sidebar.vue'
+import WorkbenchAccount from '@/components/workbench-account/workbench-account.vue'
 import WorkbenchSelect from '@/components/workbench-select/workbench-select.vue'
 import WorkbenchDate from '@/components/workbench-date/workbench-date.vue'
 import TaskInspector from '@/components/task-inspector/task-inspector.vue'
@@ -378,6 +373,7 @@ import { dateParts, notificationLabels, callProject, listAll, requestId, statusL
 import { formatDependencyError } from '@/services/task-network.mjs'
 import { mutations, store } from '@/uni_modules/uni-id-pages/common/store.js'
 import { currentSessionUid, isSessionError, loginUrl } from '@/services/session.js'
+import { savedMotion, savedThemeIndex, themes } from '@/services/appearance.js'
 
 const editablePlan = ['draft', 'waiting', 'ready', 'scheduled']
 const reviewStates = ['pending_review', 'recheck', 'approved']
@@ -396,7 +392,7 @@ function valuesBy(items, key, value) {
 }
 
 export default {
-  components: { WorkbenchInvite, WorkbenchLoading, WorkbenchSidebar, WorkbenchSelect, WorkbenchDate, PersonalDesk, TaskInspector, TaskDetail, ProjectDelivery, PlanGraph, MemberAvatar, ProjectModePicker, ProjectForm, TaskForm, ProjectMemberHistory, WorkbenchCheckList, WorkbenchConfirm },
+  components: { WorkbenchInvite, WorkbenchLoading, WorkbenchSidebar, WorkbenchAccount, WorkbenchSelect, WorkbenchDate, PersonalDesk, TaskInspector, TaskDetail, ProjectDelivery, PlanGraph, MemberAvatar, ProjectModePicker, ProjectForm, TaskForm, ProjectMemberHistory, WorkbenchCheckList, WorkbenchConfirm },
   data() {
     return {
       tabs: [
@@ -406,9 +402,8 @@ export default {
         {id:'members', title:'项目成员', extra:true}, {id:'activity', title:'项目动态', icon:'log'},
         {id:'recycle', title:'最近删除', icon:'trash'}
       ],
-      themes: [{id:'mint',name:'薄荷水波'}, {id:'amber',name:'琥珀风场'}, {id:'space',name:'深空轨道'}],
-      themeIndex: [0,1,2].includes(uni.getStorageSync('yx-theme')) ? uni.getStorageSync('yx-theme') : 0,
-      motion: uni.getStorageSync('yx-motion') !== false, light: {}, expanded: true, refreshId: 0,
+      themes, themeIndex: savedThemeIndex(),
+      motion: savedMotion(), light: {}, expanded: true, refreshId: 0,
       activity: [], notificationLabels, unread:false,
       detailId:'', detailVersion:'', detailBack:'personal', deliveryRequest:null, dependencyNotice:'',
       taskDate:'', onlyMine:false, localOrder:[], checked:[], batchMode:false, batchActionIndex:0,
@@ -522,7 +517,15 @@ export default {
     },
     changePassword() { if (!this.busy) { this.failure = ''; this.dialog = { kind: 'password', title: '修改密码', oldPassword: '', newPassword: '', newPassword2: '' } } },
     async signOut() {
-      if (this.busy) return
+      const uid = this.viewerUid
+      if (!uid || this.busy) return
+      const confirmed = await this.$refs.confirmation.ask({
+        title: '确认退出登录？',
+        content: '退出后会返回登录页。',
+        confirmText: '退出登录',
+        danger: true
+      })
+      if (!confirmed || this.busy || this.viewerUid !== uid) return
       this.busy = true
       this.pendingLabel = '正在退出登录…'
       try { await mutations.logout() }

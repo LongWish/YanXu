@@ -6,11 +6,21 @@
 		},
 		{
 			"path": "uni_modules/uni-id-pages/pages/login/login-withpwd",
-			"style": { "navigationBarTitleText": "登录研序" }
+			"style": {
+				// #ifdef H5
+				"navigationStyle": "custom",
+				// #endif
+				"navigationBarTitleText": "登录研序"
+			}
 		},
 		{
 			"path": "uni_modules/uni-id-pages/pages/register/register",
-			"style": { "navigationBarTitleText": "注册研序" }
+			"style": {
+				// #ifdef H5
+				"navigationStyle": "custom",
+				// #endif
+				"navigationBarTitleText": "注册研序"
+			}
 		}
 	],
 	"globalStyle": {

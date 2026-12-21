@@ -1,5 +1,23 @@
 <template>
-	<view class="captcha-box">
+	<!-- #ifdef H5 -->
+	<div v-if="appearance === 'auth'" class="auth-field auth-captcha">
+		<component :is="'label'" :for="fieldId" class="credential-label">图形验证码</component>
+		<div class="auth-captcha-row">
+			<component :is="'input'" :id="fieldId" ref="authInput" class="credential-input" type="text"
+				name="captcha" maxlength="4" autocomplete="off" autocapitalize="none" :spellcheck="false"
+				:value="val" :disabled="disabled" :aria-invalid="!!fieldError" :aria-describedby="fieldError ? fieldId + '-error' : undefined"
+				@input="val = $event.target.value" @blur="focusCaptchaInput = false" />
+			<component :is="'img'" v-if="captchaBase64" class="auth-captcha-image" :src="captchaBase64" alt="图形验证码" />
+			<span v-else class="auth-captcha-image auth-hint" role="status">{{ loging ? '加载中…' : '验证码未加载' }}</span>
+			<component :is="'button'" class="auth-link" type="button" :disabled="loging || disabled" @click="getImageCaptcha()">
+				{{ loging ? '加载中…' : captchaBase64 ? '换一张' : '重新获取' }}
+			</component>
+		</div>
+		<p v-if="loadError" class="auth-error" role="alert">{{ loadError }}</p>
+		<p v-if="fieldError" :id="fieldId + '-error'" class="auth-error" role="alert">{{ fieldError }}</p>
+	</div>
+	<!-- #endif -->
+	<view v-if="appearance !== 'auth'" class="captcha-box">
 		<view class="captcha-img-box">
 			<uni-icons class="loding" size="20px" color="#BBB" v-if="loging" type="spinner-cycle"></uni-icons>
 			<button v-if="useUniId && !captchaBase64 && !loging" class="captcha-retry" @click="getImageCaptcha()">获取验证码</button>
@@ -14,6 +32,10 @@
 <script>
 	export default {
 		props: {
+			appearance: String,
+			fieldId: String,
+			fieldError: String,
+			disabled: Boolean,
 			modelValue:String,
 			useUniId: Boolean,
 			value:String,
@@ -53,10 +75,16 @@
 			return {
 				focusCaptchaInput: false,
 				captchaBase64: "",
-				loging: false
+				loging: false,
+				loadError: ''
 			};
 		},
 		watch: {
+			// #ifdef H5
+			focusCaptchaInput(focus) {
+				if (focus) this.$nextTick(() => this.$refs.authInput?.focus())
+			},
+			// #endif
 			scene: {
 				handler(scene) {
 					if (scene) {
@@ -75,6 +103,7 @@
 			getImageCaptcha(focus = true) {
 				if (this.loging) return
 				this.loging = true
+				this.loadError = ''
 				if (focus) {
 					this.val = ''
 					this.focusCaptchaInput = true
@@ -94,6 +123,10 @@
 					})
 					.catch(e => {
 						this.captchaBase64 = ""
+						if (this.appearance === 'auth') {
+							this.loadError = '验证码加载失败，请重新获取。'
+							return
+						}
 						uni.showToast({
 							title: e.errMsg || e.message || "验证码加载失败，请重试",
 							icon: 'none'
@@ -107,6 +140,9 @@
 </script>
 
 <style lang="scss" scoped>
+	.auth-captcha-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+	.auth-captcha-row .credential-input { flex: 1 0 100px; width: auto; }
+	.auth-captcha-image { display: grid; place-items: center; width: 110px; height: 40px; border-radius: 6px; object-fit: contain; background: var(--raised); }
 	.captcha-retry { font-size: 12px; line-height: 32px; padding: 0 6px; }
 	.captcha-box {
 		/* #ifndef APP-NVUE */

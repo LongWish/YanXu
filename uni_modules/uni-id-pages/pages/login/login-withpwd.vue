@@ -1,25 +1,47 @@
 <!-- 账号密码登录页 -->
 <template>
-	<view class="uni-content">
-		<!-- 顶部文字 -->
-		<text class="title title-box">登录研序</text>
-		<!-- #ifdef H5 -->
+	<!-- #ifdef H5 -->
+	<yanxu-auth title="登录研序">
 		<component :is="'form'" class="credentials" autocomplete="on" novalidate @submit.prevent="submitWebCredentials">
-			<component :is="'label'" class="credential-label" for="yanxu-login-username">账号</component>
-			<component :is="'input'" class="credential-input" ref="loginUsername" id="yanxu-login-username" name="username" type="text"
-				autocomplete="username" autocapitalize="none" :spellcheck="false" placeholder="手机号、用户名或邮箱"
-				:value="username" @input="username = $event.target.value" />
-			<component :is="'label'" class="credential-label" for="yanxu-login-password">密码</component>
-			<component :is="'input'" class="credential-input" ref="loginPassword" id="yanxu-login-password" name="password" type="password"
-				autocomplete="current-password" placeholder="请输入密码" :value="password" @input="password = $event.target.value" />
-			<uni-captcha v-if="needCaptcha" use-uni-id focus ref="captcha" scene="login-by-pwd" v-model="captcha" />
+			<div class="auth-field">
+				<component :is="'label'" class="credential-label" for="yanxu-login-username">账号</component>
+				<component :is="'input'" class="credential-input" ref="loginUsername" id="yanxu-login-username" name="username" type="text"
+					autocomplete="username" autocapitalize="none" :spellcheck="false" placeholder="输入用户名" required :disabled="submitting"
+					:aria-invalid="errorField === 'username'" :aria-describedby="errorField === 'username' ? 'login-account-error' : undefined"
+					:value="username" @input="username = $event.target.value; clearError('username')" />
+				<p v-if="errorField === 'username'" id="login-account-error" class="auth-error" role="alert">{{ errorText }}</p>
+			</div>
+			<div class="auth-field">
+				<component :is="'label'" class="credential-label" for="yanxu-login-password">密码</component>
+				<component :is="'input'" class="credential-input" ref="loginPassword" id="yanxu-login-password" name="password" type="password"
+					autocomplete="current-password" placeholder="输入密码" required :disabled="submitting"
+					:aria-invalid="errorField === 'password'" :aria-describedby="errorField === 'password' ? 'login-password-error' : undefined"
+					:value="password" @input="password = $event.target.value; clearError('password')" />
+				<p v-if="errorField === 'password'" id="login-password-error" class="auth-error" role="alert">{{ errorText }}</p>
+			</div>
+			<uni-captcha v-if="needCaptcha" use-uni-id focus ref="captcha" scene="login-by-pwd" appearance="auth" field-id="login-captcha"
+				:model-value="captcha" :field-error="errorField === 'captcha' ? errorText : ''" :disabled="submitting"
+				@update:model-value="updateCaptcha" />
 			<uni-id-pages-agreements scope="login" ref="agreements"></uni-id-pages-agreements>
-			<component :is="'button'" class="uni-btn" type="submit" :disabled="submitting" :aria-busy="submitting">
+			<p v-if="errorField === 'form'" class="auth-error" role="alert">{{ errorText }}</p>
+			<component :is="'button'" class="auth-submit" type="submit" :disabled="submitting" :aria-busy="submitting">
 				{{ submitting ? '正在登录…' : '登录' }}
 			</component>
 		</component>
-		<!-- #endif -->
-		<!-- #ifndef H5 -->
+		<div v-if="config.showRegistration || config.showPasswordRecovery" class="auth-footer">
+			<template v-if="config.showRegistration">
+				<span>还没有账号？</span>
+				<component :is="'button'" class="auth-link" type="button" :disabled="submitting" @click="toRegister">{{ config.isAdmin ? '注册管理员账号' : '注册账号' }}</component>
+			</template>
+			<component :is="'button'" v-if="config.showPasswordRecovery && !config.isAdmin" class="auth-link" type="button"
+				:disabled="submitting" @click="toRetrievePwd">找回密码</component>
+		</div>
+		<uni-id-pages-fab-login ref="uniFabLogin"></uni-id-pages-fab-login>
+	</yanxu-auth>
+	<!-- #endif -->
+	<!-- #ifndef H5 -->
+	<view class="uni-content">
+		<text class="title title-box">登录研序</text>
 		<uni-forms>
 			<uni-forms-item name="username">
 				<uni-easyinput :focus="focusUsername" @blur="focusUsername = false" class="input-box"
@@ -33,7 +55,6 @@
 		<uni-captcha v-if="needCaptcha" use-uni-id focus ref="captcha" scene="login-by-pwd" v-model="captcha" />
 		<uni-id-pages-agreements scope="login" ref="agreements"></uni-id-pages-agreements>
 		<button class="uni-btn" type="primary" :disabled="submitting" :loading="submitting" @click="pwdLogin">登录</button>
-		<!-- #endif -->
 		<!-- 忘记密码 -->
 		<view v-if="config.showRegistration || config.showPasswordRecovery" class="link-box">
 			<view v-if="config.showPasswordRecovery && !config.isAdmin">
@@ -45,18 +66,23 @@
 		<!-- 悬浮登录方式组件 -->
 		<uni-id-pages-fab-login ref="uniFabLogin"></uni-id-pages-fab-login>
 	</view>
+	<!-- #endif -->
 </template>
 
 <script>
 	import mixin from '@/uni_modules/uni-id-pages/common/login-page.mixin.js';
 	import { currentSessionUid, workbenchUrl } from '@/services/session.js'
+	// #ifdef H5
+	import YanxuAuth from '@/components/yanxu-auth/yanxu-auth.vue'
+	// #endif
 	const uniIdCo = uniCloud.importObject("uni-id-co", {
-		errorOptions: {
-			type: 'toast'
-		}
+		customUI: true
 	})
 	export default {
 		mixins: [mixin],
+		// #ifdef H5
+		components: { YanxuAuth },
+		// #endif
 		data() {
 			return {
 				"password": "",
@@ -65,13 +91,32 @@
 				"needCaptcha": false,
 				"submitting": false,
 				"focusUsername": false,
-				"focusPassword": false
+				"focusPassword": false,
+				errorField: '',
+				errorText: ''
 			}
 		},
 		onShow() {
 			if (currentSessionUid()) uni.reLaunch({ url: workbenchUrl })
 		},
 		methods: {
+			clearError(field) {
+				if ([field, 'form'].includes(this.errorField) || (field === 'username' && this.errorField === 'password')) {
+					this.errorField = ''
+					this.errorText = ''
+				}
+			},
+			updateCaptcha(value) {
+				this.captcha = value
+				if (value) this.clearError('captcha')
+			},
+			showError(field, message) {
+				this.errorField = field
+				this.errorText = message
+				// #ifndef H5
+				uni.showToast({ title: message, icon: 'none' })
+				// #endif
+			},
 			// #ifdef H5
 			submitWebCredentials(event) {
 				const form = new FormData(event.currentTarget)
@@ -96,35 +141,23 @@
 			 */
 			pwdLogin() {
 				if (this.submitting) return
+				if (!this.username.trim()) {
+					this.focusUsername = true
+					// #ifdef H5
+					this.$refs.loginUsername?.focus()
+					// #endif
+					return this.showError('username', '请输入账号')
+				}
 				if (!this.password.length) {
 					this.focusPassword = true
 					// #ifdef H5
 					this.$refs.loginPassword?.focus()
 					// #endif
-					return uni.showToast({
-						title: '请输入密码',
-						icon: 'none',
-						duration: 3000
-					});
+					return this.showError('password', '请输入密码')
 				}
-				if (!this.username.length) {
-					this.focusUsername = true
-					// #ifdef H5
-					this.$refs.loginUsername?.focus()
-					// #endif
-					return uni.showToast({
-						title: '请输入手机号/用户名/邮箱',
-						icon: 'none',
-						duration: 3000
-					});
-				}
-				if (this.needCaptcha && this.captcha.length != 4) {
+				if (this.needCaptcha && this.captcha.trim().length !== 4) {
 					this.$refs.captcha.focusCaptchaInput = true
-					return uni.showToast({
-						title: '请输入验证码',
-						icon: 'none',
-						duration: 3000
-					});
+					return this.showError('captcha', '请输入四位图形验证码')
 				}
 
 				if (this.needAgreements && !this.agree) {
@@ -133,7 +166,7 @@
 
 				let data = {
 					"password": this.password,
-					"captcha": this.captcha
+					"captcha": this.captcha.trim()
 				}
 
 				if (/^1\d{10}$/.test(this.username)) {
@@ -144,15 +177,28 @@
 					data.username = this.username
 				}
 
+				this.errorField = ''
+				this.errorText = ''
 				this.submitting = true
 				uniIdCo.login(data).then(e => {
+					if (e.errCode) throw e
 					this.loginSuccess({ ...e, returnToWorkbench: true })
 				}).catch(e => {
+					const code = String(e.errCode || '')
 					if (e.errCode === 'uni-id-captcha-required' && !this.needCaptcha) {
 						this.needCaptcha = true
-					} else if (this.needCaptcha) {
-						//登录失败，自动重新获取验证码
-						this.$refs.captcha.getImageCaptcha()
+						this.showError('captcha', '请填写图形验证码后登录')
+						return
+					}
+					if (this.needCaptcha) {
+						this.captcha = ''
+						this.$refs.captcha?.getImageCaptcha(false)
+					}
+					if (['uni-id-password-error', 'uni-id-account-not-exists', 'uni-id-account-not-exists-in-current-app'].includes(code)) {
+						this.showError('password', '账号或密码不正确，请检查后重试')
+					} else {
+						const field = code.includes('captcha') ? 'captcha' : 'form'
+						this.showError(field, e.errMsg || e.message || '登录失败，请重试')
 					}
 				}).finally(() => {
 					this.submitting = false
@@ -171,6 +217,7 @@
 </script>
 
 <style lang="scss" scoped>
+	/* #ifndef H5 */
 	@import "@/uni_modules/uni-id-pages/common/login-page.scss";
 
 	@media screen and (min-width: 690px) {
@@ -193,18 +240,9 @@
 		margin-top: 20px;
 	}
 
-	/* #ifdef H5 */
-	.credentials { display: grid; gap: 8px; }
-	.credentials .credential-label { color: #40544e; font-size: 13px; font-weight: 650; }
-	.credentials .credential-input {
-		width: 100%; min-height: 44px; padding: 8px 11px; border: 1px solid #cddbd1;
-		border-radius: 8px; color: #172622; background: #f5faf6; font: inherit;
-	}
-	.credentials .uni-btn { width: 100%; margin: 4px 0 0; border: 0; color: white; font-size: 15px; font-weight: 660; }
-	/* #endif */
-
 	.link {
 		font-size: 12px;
 	}
 @import "@/styles/yanxu-auth.scss";
+	/* #endif */
 </style>
