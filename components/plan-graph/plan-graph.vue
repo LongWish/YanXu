@@ -95,6 +95,7 @@
 </template>
 
 <script>
+import { exampleLayout } from '@/services/example-projects.mjs'
 import { orderTaskLayers, taskLayers } from '@/services/task-network.mjs'
 import { statusLabels, formatTime } from '@/services/project.js'
 import MemberAvatar from '@/components/member-avatar/member-avatar.vue'
@@ -220,7 +221,7 @@ export default {
     },
     saveLabel() {
       if (this.draggingId) return '正在调整布局'
-      return { auto: '自动布局', saved: '布局已保存在此浏览器', error: '布局未保存' }[this.saveStatus]
+      return { example: '示例布局', auto: '自动布局', saved: '布局已保存在此浏览器', error: '布局未保存' }[this.saveStatus]
     },
     columns() {
       const { layers, unresolved } = taskLayers(this.tasks)
@@ -413,7 +414,13 @@ export default {
     restoreLayout() {
       if (!this.layoutKey) return
       try {
-        const positions = JSON.parse(localStorage.getItem(layoutStoragePrefix + this.layoutKey))
+        const saved = localStorage.getItem(layoutStoragePrefix + this.layoutKey)
+        if (saved === null) {
+          this.positions = exampleLayout(this.tasks)
+          if (Object.keys(this.positions).length) this.saveStatus = 'example'
+          return
+        }
+        const positions = JSON.parse(saved)
         if (!positions || typeof positions !== 'object') return
         this.positions = Object.fromEntries(this.tasks.flatMap(({ taskId }) => {
           const point = positions[taskId]
@@ -431,6 +438,7 @@ export default {
       try {
         const key = layoutStoragePrefix + this.layoutKey
         if (positions) localStorage.setItem(key, JSON.stringify(positions))
+        else if (Object.keys(exampleLayout(this.tasks)).length) localStorage.setItem(key, '{}')
         else localStorage.removeItem(key)
         this.saveStatus = positions ? 'saved' : 'auto'
       } catch (_) {

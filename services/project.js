@@ -1,3 +1,5 @@
+import { presentExamples } from './example-projects.mjs'
+
 let project
 
 export async function callProject(method, input = {}) {
@@ -27,7 +29,7 @@ export async function listAll(method, input = {}) {
         items.push(...page.items)
         offset = page.nextOffset
       } while (offset !== null)
-      return items
+      return presentExamples(method, input, items)
     } catch (error) {
       if (method !== 'listProjectTasks' || error.code !== 'TASK_LIST_CHANGED' || attempt >= 3) throw error
     }
