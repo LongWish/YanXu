@@ -3,20 +3,37 @@
 	<view class="uni-content">
 		<!-- 顶部文字 -->
 		<text class="title title-box">登录研序</text>
+		<!-- #ifdef H5 -->
+		<component :is="'form'" class="credentials" autocomplete="on" novalidate @submit.prevent="submitWebCredentials">
+			<component :is="'label'" class="credential-label" for="yanxu-login-username">账号</component>
+			<component :is="'input'" class="credential-input" ref="loginUsername" id="yanxu-login-username" name="username" type="text"
+				autocomplete="username" autocapitalize="none" :spellcheck="false" placeholder="手机号、用户名或邮箱"
+				:value="username" @input="username = $event.target.value" />
+			<component :is="'label'" class="credential-label" for="yanxu-login-password">密码</component>
+			<component :is="'input'" class="credential-input" ref="loginPassword" id="yanxu-login-password" name="password" type="password"
+				autocomplete="current-password" placeholder="请输入密码" :value="password" @input="password = $event.target.value" />
+			<uni-captcha v-if="needCaptcha" use-uni-id focus ref="captcha" scene="login-by-pwd" v-model="captcha" />
+			<uni-id-pages-agreements scope="login" ref="agreements"></uni-id-pages-agreements>
+			<component :is="'button'" class="uni-btn" type="submit" :disabled="submitting" :aria-busy="submitting">
+				{{ submitting ? '正在登录…' : '登录' }}
+			</component>
+		</component>
+		<!-- #endif -->
+		<!-- #ifndef H5 -->
 		<uni-forms>
 			<uni-forms-item name="username">
 				<uni-easyinput :focus="focusUsername" @blur="focusUsername = false" class="input-box"
 					:inputBorder="false" v-model="username" placeholder="请输入手机号/用户名/邮箱" trim="all" />
 			</uni-forms-item>
 			<uni-forms-item name="password">
-					<uni-easyinput :focus="focusPassword" @blur="focusPassword = false" class="input-box" clearable
-					               type="password" :inputBorder="false" v-model="password" placeholder="请输入密码" trim="both" />
+				<uni-easyinput :focus="focusPassword" @blur="focusPassword = false" class="input-box" clearable
+					type="password" :inputBorder="false" v-model="password" placeholder="请输入密码" trim="both" />
 			</uni-forms-item>
 		</uni-forms>
 		<uni-captcha v-if="needCaptcha" use-uni-id focus ref="captcha" scene="login-by-pwd" v-model="captcha" />
-		<!-- 带选择框的隐私政策协议组件 -->
 		<uni-id-pages-agreements scope="login" ref="agreements"></uni-id-pages-agreements>
 		<button class="uni-btn" type="primary" :disabled="submitting" :loading="submitting" @click="pwdLogin">登录</button>
+		<!-- #endif -->
 		<!-- 忘记密码 -->
 		<view v-if="config.showRegistration || config.showPasswordRecovery" class="link-box">
 			<view v-if="config.showPasswordRecovery && !config.isAdmin">
@@ -32,6 +49,7 @@
 
 <script>
 	import mixin from '@/uni_modules/uni-id-pages/common/login-page.mixin.js';
+	import { currentSessionUid, workbenchUrl } from '@/services/session.js'
 	const uniIdCo = uniCloud.importObject("uni-id-co", {
 		errorOptions: {
 			type: 'toast'
@@ -51,16 +69,17 @@
 			}
 		},
 		onShow() {
-			// #ifdef H5
-			document.onkeydown = event => {
-				var e = event || window.event;
-				if (e && e.keyCode == 13) { //回车键的键值为13
-					this.pwdLogin()
-				}
-			};
-			// #endif
+			if (currentSessionUid()) uni.reLaunch({ url: workbenchUrl })
 		},
 		methods: {
+			// #ifdef H5
+			submitWebCredentials(event) {
+				const form = new FormData(event.currentTarget)
+				this.username = String(form.get('username') || '').trim()
+				this.password = String(form.get('password') || '')
+				this.pwdLogin()
+			},
+			// #endif
 			// 页面跳转，找回密码
 			toRetrievePwd() {
 				let url = '/uni_modules/uni-id-pages/pages/retrieve/retrieve'
@@ -79,6 +98,9 @@
 				if (this.submitting) return
 				if (!this.password.length) {
 					this.focusPassword = true
+					// #ifdef H5
+					this.$refs.loginPassword?.focus()
+					// #endif
 					return uni.showToast({
 						title: '请输入密码',
 						icon: 'none',
@@ -87,6 +109,9 @@
 				}
 				if (!this.username.length) {
 					this.focusUsername = true
+					// #ifdef H5
+					this.$refs.loginUsername?.focus()
+					// #endif
 					return uni.showToast({
 						title: '请输入手机号/用户名/邮箱',
 						icon: 'none',
@@ -121,7 +146,7 @@
 
 				this.submitting = true
 				uniIdCo.login(data).then(e => {
-					this.loginSuccess(e)
+					this.loginSuccess({ ...e, returnToWorkbench: true })
 				}).catch(e => {
 					if (e.errCode === 'uni-id-captcha-required' && !this.needCaptcha) {
 						this.needCaptcha = true
@@ -167,6 +192,16 @@
 		justify-content: space-between;
 		margin-top: 20px;
 	}
+
+	/* #ifdef H5 */
+	.credentials { display: grid; gap: 8px; }
+	.credentials .credential-label { color: #40544e; font-size: 13px; font-weight: 650; }
+	.credentials .credential-input {
+		width: 100%; min-height: 44px; padding: 8px 11px; border: 1px solid #cddbd1;
+		border-radius: 8px; color: #172622; background: #f5faf6; font: inherit;
+	}
+	.credentials .uni-btn { width: 100%; margin: 4px 0 0; border: 0; color: white; font-size: 15px; font-weight: 660; }
+	/* #endif */
 
 	.link {
 		font-size: 12px;

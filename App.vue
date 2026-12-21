@@ -74,6 +74,12 @@
 		text-rendering: optimizeLegibility;
 	}
 
+	/* #ifdef H5 */
+	html.yx-themed, html.yx-themed body, html.yx-themed uni-page-body {
+		background-color: var(--page);
+	}
+	/* #endif */
+
 	*, *::before, *::after { box-sizing: border-box; }
 	button { cursor: pointer; white-space: nowrap; }
 	button:disabled { cursor: not-allowed; opacity: .48; }

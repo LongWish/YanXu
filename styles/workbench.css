@@ -92,11 +92,6 @@
   justify-content: space-between;
   gap: 8px;
 }
-.yx-final .list-tools { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 7px 9px; padding: 0 12px 8px; }
-.yx-final .list-tools uni-input { grid-column: 1 / -1; }
-.yx-final .list-tools uni-input { width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); padding: 6px 8px; font-size: 12px; }
-.yx-final #task-count { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
-.yx-final #tasks { flex: 1; overflow: auto; padding: 0 7px 8px; scrollbar-width: thin; }
 .yx-final .task-row {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr);
@@ -145,6 +140,8 @@
   background: var(--canvas);
 }
 .yx-final #graph-scroll.panning, .yx-final #graph-scroll.panning * { cursor: grabbing; user-select: none; }
+.yx-final #graph-scroll:focus-visible { outline: none; }
+.yx-final .graph-stage:has(#graph-scroll:focus-visible) .canvas-dock { outline: 1px dashed var(--accent-line); outline-offset: 2px; }
 .yx-final #board { position: relative; min-width: 100%; min-height: 100%; }
 .yx-final #edges { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .yx-final .graph-edge { color: var(--edge); cursor: pointer; transition: opacity .16s ease; }
@@ -522,14 +519,6 @@
 
 .yx-final .graph-title { display: flex; align-items: center; gap: 9px; white-space: nowrap; }
 .yx-final .graph-title span { color: var(--muted); font-size: 12px; }
-.yx-final .task-pane { grid-column: 2; min-width: 0; min-height: 0; display: grid; grid-template-rows: 55px minmax(0,1fr); border: 1px solid var(--line); background: var(--paper); border-radius: 12px; box-shadow: 0 2px 9px #24382c0a; overflow: hidden; }
-.yx-final .plan:not(.details-expanded) .task-pane { visibility: hidden; }
-.yx-final .pane-toolbar { min-width: 0; display: flex; align-items: center; gap: 5px; padding: 0 11px; border-bottom: 1px solid var(--line); }
-.yx-final .pane-toolbar uni-button:not(.text-button) { font-size: 13px; padding: 5px 8px; border: 1px solid transparent; background: transparent; border-radius: 6px; color: var(--muted); }
-.yx-final .pane-toolbar uni-button:not(.text-button):hover { background: var(--soft); color: var(--ink); }
-.yx-final .pane-toolbar uni-button[aria-pressed="true"] { color: var(--accent-strong); background: var(--soft); border-color: var(--accent-border); }
-.yx-final .pane-toolbar #locate { margin-left: auto; }
-.yx-final .task-pane .list-tools { padding-top: 12px; }
 .yx-final .inspector.panel-in, .yx-final .task-list.panel-in { animation: panel-in .18s ease-out both; }
 @keyframes panel-in { from { opacity: .45; transform: translateX(8px); } to { opacity: 1; transform: translateX(0); } }
 
@@ -856,9 +845,7 @@
 .yx-final .personal-filters uni-input {height:32px}
 .yx-final .panel {margin-top:16px}
 .yx-final .graph-tools #new-task {margin-left:5px}
-.yx-final .task-pane {padding:0}
 .yx-final .plan {align-items:stretch}
-.yx-final .task-list {overflow:auto}
 .yx-final .graph-panel {min-height:0}
 .yx-final .graph-stage {min-width:0}
 .yx-final .graph-edge .edge-hit {pointer-events:stroke}
@@ -875,7 +862,6 @@
 .yx-final .plan>.graph-panel {align-self:stretch;height:100%}
 .yx-final .graph-panel .graph-stage {height:100%}
 .yx-final .plan .task-pane {align-self:stretch}
-.yx-final .task-pane .inspector,.yx-final .task-pane .task-list {max-height:none}
 .yx-final .identity-picker uni-picker {cursor:pointer}
 .yx-final .delivery-controls {display:flex;align-items:center;gap:8px}
 .yx-final .delivery-controls .workbench-select { max-width:min(420px, 90%); }
@@ -883,15 +869,9 @@
   .yx-final .plan>.graph-panel {height:78vh}
   .yx-final .delivery-layout {grid-template-columns:minmax(0,1fr)}
 }
-.yx-final .index-entry {display:flex;align-items:center;gap:5px;border-bottom:1px solid var(--border-soft);padding:6px 0}
-.yx-final .index-entry:hover {background:var(--soft)}
-.yx-final .index-entry .task-select {min-width:0;flex:1}
-.yx-final .task-list .list-tools {display:grid;grid-template-columns:1fr auto;padding:0;gap:6px}
-.yx-final .task-list .list-tools uni-input {grid-column:1/-1}
-.yx-final .task-list>* {flex-shrink:0}
 .yx-final .network-title {font:720 15px/1.5 var(--graph-font);white-space:nowrap}
 
-.yx-final .workspace-header { gap: 10px 16px; padding: 8px 0; flex-wrap: wrap; }
+.yx-final .workspace-header { position: relative; gap: 10px 16px; padding: 8px 0; flex-wrap: wrap; }
 .yx-final .workspace-location, .yx-final .workspace-actions { min-width: 0; flex-wrap: wrap; }
 .yx-final .account-view, .yx-final .detail-view { padding: 20px 0; min-width: 0; }
 .yx-final .account-settings { width: min(100%, 780px); min-height: 0; }
@@ -915,5 +895,9 @@
   .yx-final .plan.details-expanded { grid-template-columns: minmax(0,1fr); height: auto; row-gap: 12px; }
   .yx-final .plan.details-expanded > .graph-panel { height: clamp(420px, 64vh, 680px); }
   .yx-final .plan .task-pane { grid-column: 1; }
-  .yx-final .task-pane .inspector, .yx-final .task-pane .task-list { max-height: 55vh; }
+  .yx-final .task-pane { min-height: 180px; max-height: 55vh; }
 }
+
+.yx-final .initial-load { min-height: 136px; }
+.yx-final .initial-load span { display: block; height: 10px; width: min(240px, 65%); border-radius: 6px; margin: 13px 0; background: var(--soft); }
+.yx-final .initial-load span + span { width: min(164px, 42%); }

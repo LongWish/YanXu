@@ -15,7 +15,7 @@
         <button v-for="item in filters" :key="item.id" class="secondary" :aria-pressed="view === item.id" @click="selectView(item.id)">{{ item.label }}</button>
       </div>
       <div class="personal-filters">
-        <input v-model="search" placeholder="搜索任务或项目" aria-label="搜索个人任务" />
+        <input id="personal-task-search" ref="taskSearch" v-model="search" placeholder="搜索任务或项目" aria-label="搜索个人任务" />
         <div class="personal-filter"><span>所属项目</span>
           <workbench-select v-model="index" :options="choices" label-key="name" label="所属项目" />
         </div>
@@ -148,6 +148,16 @@ export default {
   },
   methods: {
     formatTime,
+    focusSearch() {
+      this.page = 'tasks'
+      this.$nextTick(() => {
+        // #ifdef H5
+        const input = this.$refs.taskSearch?.$el?.querySelector('input')
+        input?.focus({ preventScroll: true })
+        input?.select()
+        // #endif
+      })
+    },
     action(task) {
       if (task.canReview) return '处理审核'
       if (task.canConfirmRecheck) return '确认复核'

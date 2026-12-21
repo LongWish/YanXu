@@ -2,7 +2,7 @@
   <view class="yx-final" :data-theme="themes[themeIndex].id" :class="{'motion-paused': !motion}">
   <view class="desktop-shell" :class="{'rail-collapsed':sidebarCollapsed}">
   <workbench-sidebar :items="tabs.filter(item => !item.extra)" :projects="projects" :tab="tab" :project-id="project?.projectId"
-    :actor="actorName" :avatar="avatars[viewerUid]" :manager="manager" :logged-in="!!viewerUid" :can-search="!!project"
+    :actor="actorName" :avatar="avatars[viewerUid]" :manager="manager" :logged-in="!!viewerUid" :can-search="!!project && !busy"
     :busy="busy" :collapsed="sidebarCollapsed" :expanded="expanded" :review-count="myReviews.length"
     @toggle="sidebarCollapsed = !sidebarCollapsed" @create="viewerUid ? editProject(false) : goAccount()" @search="focusTaskSearch"
     @navigate="tab = $event" @projects="toggleProjectList" @select-project="switchProject" @account="goAccount"
@@ -18,15 +18,21 @@
         <button v-if="project && ['overview','plan','delivery'].includes(tab)" class="wb-control is-quiet" @click="tab = 'members'">项目成员</button>
         <button v-if="owner && !['personal','projects','recycle','account','detail'].includes(tab)" class="wb-control" :disabled="busy" @click="editProject(true)">项目设置</button>
       </div>
+      <workbench-loading v-if="busy" :label="pendingLabel" />
     </header>
         <view v-if="failure && !dialog" class="error" role="alert">{{ failure }}</view>
-        <view v-if="busy && !project && tab !== 'recycle'" class="panel empty">正在读取项目…</view>
+        <view v-if="!sessionReady || (busy && !project && tab !== 'recycle')" class="panel empty initial-load" aria-hidden="true">
+          <span></span><span></span>
+        </view>
         <view v-else-if="!viewerUid" class="panel empty">
           <text class="heading">尚未登录</text>
           <text class="muted">请点击左下角头像登录，登录后即可管理项目。</text>
           <button class="primary" @click="goAccount">去登录</button>
         </view>
-        <personal-desk v-else-if="tab === 'personal'" :key="refreshId" :projects="projects" :actor="actorName" :uid="viewerUid"
+        <view v-else-if="!projectsReady && failure" class="panel empty">
+          <button class="wb-control" @click="load">重新读取项目</button>
+        </view>
+        <personal-desk v-else-if="tab === 'personal'" ref="personalDesk" :key="refreshId" :projects="projects" :actor="actorName" :uid="viewerUid"
           @join="join" @open="openTask" @project="switchProject" @preferences="goAccount" />
         <section v-else-if="tab === 'account'" class="account-view">
           <div class="personal-heading"><div><h1>我的账户</h1><p class="muted">{{ actorName }}</p></div></div>
@@ -129,44 +135,60 @@
             <plan-graph ref="workGraph" :key="layoutKey || project.projectId" :layout-key="layoutKey" :tasks="orderedTasks" :names="names" :avatars="avatars" :selected-id="selectedId" :editable="manager && !busy" @create="editTask(null)"
               @select="inspectTask" @open="openTask" @connect="connect" @disconnect="disconnect" :notice="dependencyNotice"
               :pane-open="taskPaneOpen" :manager="manager" @toggle="taskPaneOpen = !taskPaneOpen" />
-            <view v-if="taskPaneOpen" class="task-pane" aria-label="任务面板">
-              <view class="pane-toolbar">
-                <button class="wb-control is-quiet" :aria-pressed="taskPaneView === 'list'" @click="taskPaneView = 'list'">任务索引</button>
-                <button class="wb-control is-quiet" :aria-pressed="taskPaneView === 'detail'" @click="taskPaneView = 'detail'">当前任务</button>
-                <button class="wb-control is-quiet pane-locate" :disabled="!selected" @click="$refs.workGraph?.locate(selected)">定位</button>
-              </view>
-              <view v-if="taskPaneView === 'list'" class="task-list">
-                <view class="list-tools">
-                  <input v-model="taskQuery" class="input" placeholder="搜索任务、执行人" aria-label="搜索任务、执行人" />
+            <aside v-if="taskPaneOpen" id="workbench-task-pane" class="task-pane" aria-label="任务面板">
+              <header class="pane-toolbar" role="group" aria-label="任务面板视图">
+                <button class="wb-control is-quiet" aria-controls="task-pane-index" :aria-pressed="taskPaneView === 'list'" @click="taskPaneView = 'list'">任务索引</button>
+                <button class="wb-control is-quiet" aria-controls="task-pane-detail" :aria-pressed="taskPaneView === 'detail'" @click="taskPaneView = 'detail'">当前任务</button>
+                <button class="text-button pane-locate" :disabled="!selected" title="在图中定位当前任务" @click="$refs.workGraph?.locate(selected)">定位</button>
+              </header>
+              <section v-if="taskPaneView === 'list'" id="task-pane-index" class="task-list pane-in" aria-label="任务索引">
+                <div class="list-tools">
+                  <input id="workbench-task-search" ref="taskSearch" v-model="taskQuery" class="task-search" placeholder="搜索任务、执行人"
+                    aria-label="搜索任务、执行人" @confirm="selectFirstTask" />
                   <workbench-select v-model="taskFilterIndex" :options="taskFilters" label-key="label" label="任务状态" appearance="compact" />
-                  <picker mode="date" :value="taskDate" @change="taskDate = $event.detail.value"><view class="wb-control wb-date-trigger">{{ taskDate || '截止日期' }}<i class="wb-chevron" aria-hidden="true"></i></view></picker>
-                  <button class="text-button" @click="taskDate = today()">今日到期</button>
-                  <button class="text-button" @click="onlyMine = !onlyMine">{{ onlyMine ? '仅我的任务' : '项目全部' }} ⇄</button>
-                  <button v-if="taskDate" class="text-button" @click="taskDate = ''">清除日期</button>
-                  <button v-if="manager" class="text-button" @click="batchMode = !batchMode; checked = []">{{ batchMode ? '取消多选' : '多选撤回' }}</button>
-                  <workbench-select v-if="manager && batchMode" :options="batchActions" label-key="label" label="撤回方式" appearance="compact"
-                    :model-value="batchActionIndex" :disabled="busy" @update:model-value="batchActionIndex = $event; checked = []" />
-                </view>
-                <p v-if="!visibleTasks.length" class="empty">没有匹配的任务。</p>
-                <div v-for="(item,index) in visibleTasks" :key="item.taskId" class="index-entry">
-                  <button v-if="batchMode && manager && withdrawable(item)" class="text-button" :aria-pressed="checked.includes(item.taskId)" @click="toggleCheck(item.taskId)">{{ checked.includes(item.taskId) ? '☑' : '☐' }}</button>
-                  <button class="task-select" @click="inspectTask(item.taskId)">
-                    <strong>{{ item.title }}</strong>
-                    <span class="row-meta"><span class="tag" :class="item.status">{{ statusLabels[item.status] }}</span><small>{{ names[item.assigneeUid] || '待分配' }} {{ taskDate ? formatTime(item.dueAt).slice(-5) : '' }}</small></span>
-                  </button>
-                  <template v-if="manager && !taskDate && !batchMode">
-                    <button class="text-button" title="本机上移" :disabled="!index" @click="moveTask(index,-1)">↑</button>
-                    <button class="text-button" title="本机下移" :disabled="index === visibleTasks.length-1" @click="moveTask(index,1)">↓</button>
-                  </template>
+                  <output class="task-count" aria-live="polite">{{ visibleTasks.length }} / {{ tasks.length }}</output>
                 </div>
-                <p v-if="manager && !taskDate && !batchMode" class="small muted">上下移动仅保存在本机。</p>
-                <button v-if="manager && batchMode" class="secondary batch" :disabled="busy || !checked.length" @click="withdrawChecked">逐项预览撤回（{{ checked.length }}）</button>
-            </view>
-              <task-inspector v-else :selected="selected" :tasks="tasks" :members="directory.byUid" :busy="busy" :manager="manager"
+                <div class="list-extras" aria-label="进一步筛选">
+                  <picker mode="date" :value="taskDate" @change="taskDate = $event.detail.value">
+                    <view class="wb-control wb-date-trigger">{{ taskDate || '截止日期' }}<i class="wb-chevron" aria-hidden="true"></i></view>
+                  </picker>
+                  <button class="wb-control is-quiet" :aria-pressed="taskDate === today()" @click="taskDate = taskDate === today() ? '' : today()">今日到期</button>
+                  <button class="wb-control is-quiet" :aria-pressed="onlyMine" @click="onlyMine = !onlyMine">只看我的</button>
+                  <button v-if="taskDate" class="text-button" @click="taskDate = ''">清除日期</button>
+                </div>
+                <div class="task-index-results">
+                  <p v-if="!tasks.length" class="empty">项目还没有任务。</p>
+                  <p v-else-if="!visibleTasks.length" class="empty">没有符合条件的任务。</p>
+                  <div v-for="(item,index) in visibleTasks" :key="item.taskId" class="index-entry" :class="{ 'is-current': item.taskId === selectedId }">
+                    <button v-if="batchMode && manager && withdrawable(item)" class="text-button index-check" :aria-pressed="checked.includes(item.taskId)"
+                      :aria-label="'选择 ' + item.title" @click="toggleCheck(item.taskId)">{{ checked.includes(item.taskId) ? '☑' : '☐' }}</button>
+                    <button class="task-select" :aria-current="item.taskId === selectedId ? 'true' : undefined" @click="inspectTask(item.taskId)">
+                      <strong>{{ item.title }}</strong>
+                      <span class="row-meta"><small>{{ names[item.assigneeUid] || '待分配' }} {{ taskDate ? formatTime(item.dueAt).slice(-5) : '' }}</small><span class="tag" :class="item.status">{{ statusLabels[item.status] }}</span></span>
+                    </button>
+                    <div v-if="manager && !taskDate && !batchMode" class="index-order">
+                      <button class="text-button" title="本机上移" :disabled="!index" @click="moveTask(index,-1)">↑</button>
+                      <button class="text-button" title="本机下移" :disabled="index === visibleTasks.length-1" @click="moveTask(index,1)">↓</button>
+                    </div>
+                  </div>
+                </div>
+                <footer v-if="manager && tasks.length" class="list-footer">
+                  <button v-if="!batchMode" class="secondary batch" @click="batchMode = true; checked = []">多选撤回</button>
+                  <template v-else>
+                    <div class="batch-controls">
+                      <workbench-select :options="batchActions" label-key="label" label="撤回方式" appearance="compact"
+                        :model-value="batchActionIndex" :disabled="busy" @update:model-value="batchActionIndex = $event; checked = []" />
+                      <button class="text-button" :disabled="busy" @click="batchMode = false; checked = []">取消多选</button>
+                    </div>
+                    <button class="secondary batch" :disabled="busy || !checked.length" @click="withdrawChecked">逐项预览撤回（{{ checked.length }}）</button>
+                  </template>
+                </footer>
+              </section>
+              <task-inspector v-else id="task-pane-detail" class="pane-in" :selected="selected" :tasks="tasks" :members="directory.byUid" :busy="busy" :manager="manager"
                 @select="selectedId = $event" @detail="openTask" @edit="editTask" @publish="publish" @delivery="openDelivery"
                 @revoke="openRisk($event, 'revoke_acceptance')" @review-basis="openRisk($event, 'update_review_basis')"
                 @remove="removeTask" @withdraw="withdrawPublication" />
-            </view>
+            </aside>
           </view>
 
           <section v-else-if="tab === 'delivery'" class="single-panel">
@@ -221,7 +243,7 @@
               <strong>{{ item.taskTitle || item.projectName }}</strong><span>{{ notificationLabels[item.type] || '任务动态' }}</span>
               <small>{{ formatTime(item.createdAt) }} {{ item.readAt ? '' : ' · 未读' }}</small>
             </button>
-            <p v-if="!busy && !messages.length" class="empty">暂无通知。</p>
+            <p v-if="!messages.length" class="empty">{{ busy ? '正在读取通知…' : '暂无通知。' }}</p>
           </view>
           <view v-else-if="tab === 'recycle'" class="single-panel">
             <view class="between"><text class="section-title">最近删除</text><button class="wb-control" :disabled="busy" @click="loadRecycle">刷新</button></view>
@@ -234,7 +256,7 @@
                 <button v-if="!item.purgeJobId && purgeDue(item)" class="wb-control is-danger" :disabled="busy" @click="confirmPurge('project', item)">永久删除</button>
               </view>
             </view>
-            <text v-if="!deletedProjects.length" class="hint">没有已删除的项目。</text>
+            <text v-if="!deletedProjects.length" class="hint">{{ busy ? '正在读取…' : '没有已删除的项目。' }}</text>
             <text class="label">已删除的任务</text>
             <view v-for="item in deletedTasks" :key="item.taskId" class="record between">
               <view><text class="task-name">{{ item.title }}</text><text class="hint">删除于 {{ formatTime(item.deletedAt) }} · 恢复期至 {{ formatTime(item.restoreUntil) }} · 原状态 {{ statusLabels[item.status] || item.status }}</text></view>
@@ -244,7 +266,7 @@
                 <button v-if="owner && !item.purgeJobId && purgeDue(item)" class="wb-control is-danger" :disabled="busy" @click="confirmPurge('task', item)">永久删除</button>
               </view>
             </view>
-            <text v-if="!deletedTasks.length" class="hint">没有已删除的任务。</text>
+            <text v-if="!deletedTasks.length" class="hint">{{ busy ? '正在读取…' : '没有已删除的任务。' }}</text>
             <text v-if="purgeJob" class="hint">{{ purgeJob.status === 'completed' ? '永久删除完成' : '云端清理中' }}</text>
           </view>
         </template>
@@ -375,6 +397,8 @@
 <script>
 import '@/styles/workbench.css'
 import '@/styles/workbench-controls.css'
+import '@/styles/workbench-task-pane.css'
+import WorkbenchLoading from '@/components/workbench-loading/workbench-loading.vue'
 import PersonalDesk from './personal.vue'
 import WorkbenchSidebar from '@/components/workbench-sidebar/workbench-sidebar.vue'
 import WorkbenchSelect from '@/components/workbench-select/workbench-select.vue'
@@ -386,7 +410,7 @@ import MemberAvatar from '@/components/member-avatar/member-avatar.vue'
 import { dateParts, notificationLabels, callProject, listAll, requestId, statusLabels, roleLabels, formatTime, memberDirectory, workflowPresets, workflowSettings } from '@/services/project.js'
 import { formatDependencyError } from '@/services/task-network.mjs'
 import { mutations, store } from '@/uni_modules/uni-id-pages/common/store.js'
-import routes from '@/pages.json'
+import { currentSessionUid, isSessionError, loginUrl } from '@/services/session.js'
 
 const editablePlan = ['draft', 'waiting', 'ready', 'scheduled']
 const reviewStates = ['pending_review', 'recheck', 'approved']
@@ -406,7 +430,7 @@ function valuesBy(items, key, value) {
 }
 
 export default {
-  components: { WorkbenchSidebar, WorkbenchSelect, PersonalDesk, TaskInspector, TaskDetail, PlanGraph, MemberAvatar, WorkflowOptions },
+  components: { WorkbenchLoading, WorkbenchSidebar, WorkbenchSelect, PersonalDesk, TaskInspector, TaskDetail, PlanGraph, MemberAvatar, WorkflowOptions },
   data() {
     return {
       tabs: [
@@ -433,11 +457,12 @@ export default {
         { label: '等待前置', states: ['waiting'] }, { label: '处理中', states: ['ready', 'in_progress', 'changes_requested'] },
         { label: '已通过', states: ['approved'] }, { label: '草稿', states: ['draft'] }, { label: '已逾期', states: [] }
       ],
-      tab: 'personal', selectedId: '', viewerUid: '', dialog: null, busy: false, failure: '', statusLabels, roleLabels, reviewStates, workflowPresets
+      tab: 'personal', selectedId: '', viewerUid: '', sessionReady: false, projectsReady: false,
+      dialog: null, busy: false, pendingLabel: '', failure: '', statusLabels, roleLabels, reviewStates, workflowPresets
     }
   },
   computed: {
-    messages() { return this.activity.filter(row => !this.unread || !row.readAt) },
+    messages() { return this.activity.filter(row => row.projectId === this.project?.projectId && (!this.unread || !row.readAt)) },
     myReviews() { return this.reviews.filter(row => row.canReview) },
     published() { return this.tasks.filter(task => task.status !== 'draft') },
     delivery() { return this.published.find(row => row.taskId === this.selectedId) || this.published[0] },
@@ -509,10 +534,10 @@ export default {
     // #ifdef H5
     window.addEventListener('keydown', this.shortcut)
     // #endif
-    const { uid: accountId, tokenExpired } = uniCloud.getCurrentUserInfo()
-    const uid = tokenExpired > Date.now() ? accountId || '' : ''
+    const uid = currentSessionUid()
     if (this.viewerUid && uid !== this.viewerUid) Object.assign(this.$data, this.$options.data())
     this.viewerUid = uid
+    this.sessionReady = true
     this.syncTheme()
     this.load()
   },
@@ -528,7 +553,8 @@ export default {
         if (!root) return
         const style = getComputedStyle(root)
         const host = document.documentElement
-        for (const name of ['--paper', '--soft', '--soft-hover', '--accent', '--accent-strong', '--on-accent', '--accent-border', '--accent-line', '--ink', '--muted', '--line', '--tint', '--canvas-float-shadow']) {
+        host.classList.add('yx-themed')
+        for (const name of ['--page', '--paper', '--soft', '--soft-hover', '--accent', '--accent-strong', '--on-accent', '--accent-border', '--accent-line', '--ink', '--muted', '--line', '--tint', '--canvas-float-shadow']) {
           host.style.setProperty(name, style.getPropertyValue(name).trim())
         }
       })
@@ -539,13 +565,20 @@ export default {
       return ['waiting','scheduled','ready','in_progress','changes_requested'].reduce((sum,state) => sum+this.memberCount(uid,state),0)
     },
     changePassword() { if (!this.busy) { this.failure = ''; this.dialog = { kind: 'password', title: '修改密码', oldPassword: '', newPassword: '', newPassword2: '' } } },
-    async signOut() { if (!this.busy) await mutations.logout() },
+    async signOut() {
+      if (this.busy) return
+      this.busy = true
+      this.pendingLabel = '正在退出登录…'
+      try { await mutations.logout() }
+      finally { this.busy = false }
+    },
     async submitPassword() {
       const dialog = this.dialog
       if (!dialog.oldPassword || !dialog.newPassword) { this.failure = '请填写旧密码和新密码'; return }
       if (dialog.newPassword.length < 6 || dialog.newPassword.length > 20) { this.failure = '新密码需为 6–20 位'; return }
       if (dialog.newPassword !== dialog.newPassword2) { this.failure = '两次输入的新密码不一致'; return }
       this.busy = true
+      this.pendingLabel = '正在修改密码…'
       this.failure = ''
       try {
         const uniIdCo = uniCloud.importObject('uni-id-co', { customUI: true })
@@ -553,9 +586,8 @@ export default {
         if (result?.errCode !== undefined && result.errCode !== 0) throw new Error(result.errMsg || result.message || '修改密码失败')
         this.dialog = null
         uni.showToast({ title: '密码已修改，请重新登录', icon: 'none' })
-        uni.removeStorageSync('uni_id_token')
-        uni.setStorageSync('uni_id_token_expired', 0)
-        setTimeout(() => uni.redirectTo({ url: '/uni_modules/uni-id-pages/pages/login/login-withpwd' }), 700)
+        mutations.clearSession()
+        uni.reLaunch({ url: loginUrl })
       } catch (error) {
         this.failure = error.message || '修改密码失败'
       } finally {
@@ -592,12 +624,17 @@ export default {
       // #endif
     },
     shortcut(event) {
+      if (event.defaultPrevented) return
       if (event.key === 'Escape' && this.dialog) { this.close(); return }
-      if (this.busy || this.dialog || !this.project || event.target.closest?.('input,textarea,select,[contenteditable]')) return
+      if (this.dialog || !this.project) return
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         this.focusTaskSearch()
-      } else if (event.key === 'n' && this.tab === 'plan' && this.manager && !this.busy) this.editTask(null)
+      } else if (event.key.toLowerCase() === 'n' && !event.ctrlKey && !event.metaKey && !event.altKey &&
+        this.tab === 'plan' && this.manager && !this.busy &&
+        !event.target.closest?.('input,textarea,select,[contenteditable],[role="combobox"]')) {
+        this.editTask(null)
+      }
     },
     moveLight(event) {
       if (!this.motion || event.pointerType !== 'mouse' || matchMedia('(prefers-reduced-motion: reduce)').matches) return
@@ -653,10 +690,9 @@ export default {
         return Promise.all([worker(),worker()])
       }
       if (this.tab === 'activity' && this.project) {
-        this.activity = []
         return this.run(async () => {
-          this.activity = (await listAll('listMyNotifications')).filter(row => row.projectId === this.project?.projectId)
-        })
+          this.activity = await listAll('listMyNotifications')
+        }, '正在读取项目动态…')
       }
     },
     async readMessage(item) {
@@ -669,8 +705,25 @@ export default {
       this.taskPaneOpen = true
     },
     focusTaskSearch() {
+      if (!this.project || this.dialog || this.busy) return
+      if (!this.manager) {
+        this.tab = 'personal'
+        this.$nextTick(() => this.$refs.personalDesk?.focusSearch())
+        return
+      }
       this.tab = 'plan'
-      this.$nextTick(() => this.$refs.workGraph?.focusSearch())
+      this.taskPaneOpen = true
+      this.taskPaneView = 'list'
+      this.$nextTick(() => {
+        // #ifdef H5
+        const input = this.$refs.taskSearch?.$el?.querySelector('input')
+        input?.focus({ preventScroll: true })
+        input?.select()
+        // #endif
+      })
+    },
+    selectFirstTask() {
+      if (this.visibleTasks.length) this.$refs.workGraph?.locate(this.visibleTasks[0])
     },
     openTask(id, version = '') {
       if (!id) return
@@ -695,11 +748,17 @@ export default {
       if (projectId === this.project?.projectId) return this.run(() => this.readProject(projectId))
     },
     memberCount(uid, status) { return this.progress?.byAssignee?.find(item => item.uid === uid)?.counts?.[status] || 0 },
-    async run(work) {
+    async run(work, pendingLabel = '正在处理…') {
       if (this.busy) return
       this.busy = true
+      this.pendingLabel = pendingLabel
       this.failure = ''
       try { await work() } catch (error) {
+        if (isSessionError(error)) {
+          mutations.clearSession()
+          Object.assign(this.$data, this.$options.data(), { sessionReady: true, failure: '登录已过期，请重新登录。' })
+          return
+        }
         const conflicts = error.data?.tasks?.map(task => task.title).join('、')
         this.failure = conflicts ? error.message + '：' + conflicts : formatDependencyError(error, this.taskNames)
       } finally { this.busy = false }
@@ -712,13 +771,14 @@ export default {
         const next = this.projects.find(item => item.projectId === this.project?.projectId) || this.projects[0]
         if (next) await this.readProject(next.projectId)
         else { this.project = null; this.selectedId = ''; this.tasks = []; this.members = []; this.reviews = [] }
-      }).then(() => {
+        this.projectsReady = true
+      }, '正在读取项目…').then(() => {
         if (this.project) this.refreshId++
         return this.refreshTab()
       })
     },
     goAccount() {
-      if (!this.viewerUid) return uni.navigateTo({ url: '/' + routes.uniIdRouter.loginPage })
+      if (!this.viewerUid) return uni.navigateTo({ url: loginUrl })
       this.tab = 'account'
     },
     async readPreference() {
@@ -772,7 +832,7 @@ export default {
         this.taskFilterIndex = 0
         this.deliveryVersion = ''
         this.dependencyNotice = ''
-      })
+      }, '正在切换项目…')
     },
     async readProject(projectId) {
       const project = await callProject('getProject', { projectId })
@@ -1024,7 +1084,7 @@ export default {
         await this.readProject(this.project.projectId)
       })
     },
-    loadRecycle() { return this.run(() => this.readRecycle()) },
+    loadRecycle() { return this.run(() => this.readRecycle(), '正在读取最近删除…') },
     async readRecycle() {
       const [projects, tasks] = await Promise.all([
         listAll('listDeletedProjects'),
@@ -1194,15 +1254,9 @@ export default {
 .muted{margin-top:5px}.hint{font-size:12px;margin:4px 0}
 .metric{font-size:12px;color:var(--muted);padding-inline:5px;white-space:nowrap}
 .metric text{font-size:20px;font-weight:740;color:var(--accent-strong)}
-.panel,.task-pane{background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:0 2px 9px #24382c0a}
+.panel{background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:0 2px 9px #24382c0a}
 .panel{padding:18px}
 .empty :is(.wb-control,.primary){margin-top:12px}
-.task-pane{min-width:0;overflow:hidden}
-.pane-toolbar{display:flex;flex-wrap:wrap;gap:5px;padding:9px;border-bottom:1px solid var(--line);background:var(--raised)}
-.pane-toolbar [aria-pressed="true"]{color:var(--accent-strong);background:var(--soft)}
-.pane-locate{margin-left:auto}
-.task-list,.inspector{padding:13px;min-width:0;max-height:65vh;overflow:auto}
-.list-tools{display:flex;flex-direction:column;gap:7px;margin-bottom:10px}
 .section-title{font-size:15px;font-weight:740;overflow-wrap:anywhere;color:var(--ink)}
 .task-name{display:block;font-size:13px;font-weight:700;overflow-wrap:anywhere}
 .badge{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;padding:1px 5px;border-radius:4px;background:var(--state-neutral-bg);color:var(--state-neutral-ink);font-size:11px;font-weight:680}
@@ -1219,9 +1273,6 @@ textarea.input{height:60px;min-height:57px;resize:vertical}
 .split{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .check{display:inline-flex;align-items:center;gap:4px;margin:4px 10px 4px 0;font-size:12px}
 .error{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--danger);background:var(--danger-bg);border:1px solid var(--danger-line);border-radius:5px;padding:7px 8px;margin:8px 0}
-@media(max-width:1000px) {
-  .task-list, .inspector { max-height: none; }
-}
 @media(max-width:690px) {
   .split { grid-template-columns: 1fr; }
 }

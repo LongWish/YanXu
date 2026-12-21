@@ -23,6 +23,14 @@
 .yx-final .side-item > .icon { align-self: center; justify-self: center; flex-shrink: 0; }
 .yx-final .side-item:hover { background: var(--soft); color: var(--ink); }
 .yx-final .side-item.selected { background: var(--soft); border-color: var(--accent-border); color: var(--accent-strong); font-weight: 680; }
+.yx-final .sidebar-content uni-button.side-item[disabled],
+.yx-final .sidebar-content uni-button[disabled]:not(.side-item) { background: transparent; color: var(--muted); }
+.yx-final .sidebar-content uni-button.side-item.selected[disabled],
+.yx-final .sidebar-content uni-button.side-create[disabled],
+.yx-final .sidebar-content .project-list uni-button[aria-current="true"][disabled] {
+  background: var(--soft);
+  color: var(--accent-strong);
+}
 .yx-final .side-create { background: var(--soft); border-color: var(--accent-border); color: var(--accent-strong); margin-bottom: 6px; }
 .yx-final .side-create:hover { background: var(--soft-hover); }
 .yx-final .side-item kbd { color: var(--muted); font: 10px/1.4 "IBM Plex Mono", Consolas, monospace; border: 1px solid var(--accent-border); border-radius: 4px; padding: 1px 3px; }

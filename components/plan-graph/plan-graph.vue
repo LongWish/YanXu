@@ -6,7 +6,7 @@
         <view class="tool-group">
           <button id="trace" :aria-pressed="tracing" :disabled="!selectedId" @click="tracing = !tracing">追踪依赖</button>
           <button :disabled="!tasks.length" @click="organize">整理布局</button>
-          <button id="toggle-details" :aria-expanded="paneOpen" @click="$emit('toggle')">任务面板</button>
+          <button id="toggle-details" aria-controls="workbench-task-pane" :aria-expanded="paneOpen" @click="$emit('toggle')">任务面板</button>
         </view>
         <button v-if="manager" id="new-task" class="primary" :disabled="!editable" @click="$emit('create')">＋ 新建任务</button>
       </view>
@@ -14,18 +14,6 @@
     <view class="graph-stage" :data-effect="effects[effect].id">
       <view class="graph-art" aria-hidden="true">
         <i class="graph-haze"></i><view class="graph-contours"><i></i><i></i><i></i></view>
-      </view>
-      <view v-show="searchOpen" class="graph-controls">
-      <view class="graph-search">
-        <input v-model="query" placeholder="搜索任务" aria-label="搜索任务" @focus="searchOpen = true" @input="searchOpen = true"
-          />
-        <view v-if="searchOpen && query.trim()" class="graph-results">
-          <button v-for="task in matches" :key="task.taskId" class="graph-result" @click="locate(task)">{{ task.title }}</button>
-          <text v-if="!matches.length" class="graph-no-result">没有匹配的任务</text>
-        </view>
-      </view>
-
-        <button class="wb-control is-quiet" @click="searchOpen = false">关闭</button>
       </view>
     <view id="graph-scroll" ref="viewport" @dblclick="onBlank" class="viewport" :class="{panning}" tabindex="0" aria-label="任务画布，拖动空白平移，拖动端口建立依赖">
       <view class="scaled" :style="{ width: Math.ceil(diagram.width * zoom + 192) + 'px', height: Math.ceil(diagram.height * zoom + 144) + 'px' }">
@@ -201,7 +189,7 @@ export default {
       effect: 0, graphNotice: '', portTarget: '', effects:[{id:'motion',name:'动态'},{id:'still',name:'静态'},{id:'off',name:'关闭'}],
       zoom: 1, chosenEdge: '', portSource: '', pointer: null, stopDrag: null, suppressClick: false,
       draggingId: '', layoutTarget: null, layoutFrame: 0, undoStack: [], redoStack: [],
-      query: '', searchOpen: false, locatedId: '', snapEnabled: true, panning: false, saveStatus: 'auto'
+      locatedId: '', snapEnabled: true, panning: false, saveStatus: 'auto'
     }
   },
   computed: {
@@ -223,10 +211,6 @@ export default {
         }
       }
       return ids
-    },
-    matches() {
-      const query = this.query.trim().toLocaleLowerCase()
-      return query ? this.tasks.filter(task => (task.title + ' ' + (this.names[task.assigneeUid] || '')).toLocaleLowerCase().includes(query)).slice(0, 8) : []
     },
     saveLabel() {
       if (this.draggingId) return '正在调整布局'
@@ -368,17 +352,9 @@ export default {
         (y * viewport.scrollHeight - board.offsetTop) / this.zoom)
     },
     element(name) { return this.$refs[name]?.$el || this.$refs[name] },
-    focusSearch() {
-      this.searchOpen = true
-      // #ifdef H5
-      this.$nextTick(() => this.element('graph')?.querySelector('.graph-search input')?.focus())
-      // #endif
-    },
     locate(task) {
       if (!task) return
       this.select(task.taskId)
-      this.query = task.title
-      this.searchOpen = false
       this.locatedId = task.taskId
       this.$nextTick(() => {
         const node = this.diagram.nodes.find(item => item.task.taskId === task.taskId)
@@ -528,11 +504,6 @@ export default {
     },
     // #ifdef H5
     onCanvasKey(event) {
-      if (event.target.closest('.graph-search')) {
-        if (event.key === 'Enter') this.locate(this.matches[0])
-        if (event.key === 'Escape') this.searchOpen = false
-        return
-      }
       if (event.target.closest('input,textarea,[contenteditable]')) return
       if (event.key === 'Escape') { this.clearConnection(); this.chosenEdge = ''; return }
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.key.toLowerCase() !== 'z') return
@@ -612,7 +583,6 @@ export default {
     },
     beginDrag(event) {
       if (event.button !== 0 || !event.isPrimary || this.stopDrag) return
-      this.searchOpen = false
       const handle = event.target.closest('.node-body, .outbound')
       if (!handle) {
         if (!event.target.closest('button,uni-button,.node,.edge') && event.pointerType === 'mouse') this.beginPan(event)
@@ -714,17 +684,8 @@ export default {
 
 <style scoped>
 
-.graph-controls{position:absolute;z-index:6;display:flex;gap:8px;left:14px;top:12px}
 .layout-actions{display:flex;gap:5px;align-items:center}
 .layout-actions .wb-control{min-height:26px;padding:3px 7px;font-size:12px}
-.graph-search{position:relative;flex:1;min-width:130px}
-.graph-search input{height:34px;box-sizing:border-box;padding:0 10px;background:var(--raised);border:1px solid var(--line);border-radius:9px;font-size:12px;color:var(--ink)}
-.graph-search:focus-within input{border-color:var(--accent)}
-.graph-results{position:absolute;z-index:6;inset:calc(100% + 5px) 0 auto;padding:4px;background:var(--paper);border:1px solid var(--line);border-radius:10px;box-shadow:0 12px 22px #25453920}
-.graph-result,.graph-no-result{display:block;margin:0;padding:6px 9px;text-align:left;font-size:12px;line-height:1.5;color:var(--ink)}
-.graph-result{background:transparent}
-.graph-result:hover,.graph-result:focus-visible{background:var(--soft)}
-.graph-result::after{border:0}
 
 .viewport{user-select:none}
 .node-body,.port{touch-action:none}
