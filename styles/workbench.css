@@ -927,6 +927,7 @@
   padding-bottom: 6px;
   border-bottom: 1px solid var(--accent-border);
 }
+.uni-selector-select .uni-picker-header { display: none; }
 .uni-picker-container .uni-picker-action {
   padding: 4px 10px;
   border: 1px solid transparent;
