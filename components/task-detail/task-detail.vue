@@ -1,5 +1,5 @@
 <template>
-  <section class="task-detail" :class="{ embedded }" :aria-busy="busy || uploading">
+  <section class="task-detail" :class="{ embedded, 'in-personal': personal }" :aria-busy="busy || uploading">
     <view class="task-detail-head">
       <view><p class="context">{{ project?.name }}</p><h1>{{ task?.title || '任务详情' }}</h1></view>
       <button class="btn" :disabled="busy" @click="load">刷新</button>
@@ -133,7 +133,8 @@ export default {
     id: { type: String, required: true },
     requestedVersion: { type: String, default: '' },
     uid: { type: String, required: true },
-    embedded: Boolean
+    embedded: Boolean,
+    personal: Boolean
   },
   emits: ['open', 'changed'],
   data() {
@@ -368,6 +369,12 @@ export default {
 .task-detail-layout { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; align-items:start; }
 .embedded .task-detail-layout { grid-template-columns:minmax(0,1fr); }
 .embedded .task-detail-head h1 { font-size:22px; }
+.in-personal .task-detail-head { margin: 0 0 12px; }
+.in-personal .task-detail-layout { display: block; }
+.in-personal .task-detail-column > .detail-card, .in-personal .task-detail-layout > .detail-card {
+  margin: 0; padding: 12px 0 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: transparent;
+}
+.in-personal .task-detail-column > .detail-card + .detail-card, .in-personal .task-detail-layout > .detail-card { margin-top: 12px; }
 .detail-card { border:1px solid var(--line); border-radius:12px; padding:16px; background:var(--paper); min-width:0; }
 .detail-card + .detail-card { margin-top:10px; }
 .version-card { margin-top:10px; background:var(--raised); }

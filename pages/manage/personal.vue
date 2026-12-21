@@ -1,21 +1,25 @@
 <template>
   <section class="personal">
     <header class="personal-heading">
-      <div><h1>个人工作台</h1><p class="muted">{{ actor }} · 查看跨项目任务、审核与消息</p></div>
+      <div><h1>个人工作台</h1><p class="muted">{{ actor }} · {{ projects.length }} 个项目</p></div>
       <button class="secondary" @click="$emit('preferences')">新项目默认设置</button>
     </header>
     <nav class="personal-nav" aria-label="个人工作台">
-      <button v-for="item in pages" :key="item.id" class="secondary" :aria-pressed="page === item.id" @click="page = item.id">
+      <button v-for="item in pages" :key="item.id" class="wb-control is-quiet" :aria-current="page === item.id ? 'page' : null" @click="page = item.id">
         {{ item.label }}<span v-if="item.id === 'messages' && unreadCount"> {{ unreadCount }}</span>
       </button>
     </nav>
-    <p v-if="error" class="desk-error" role="alert">{{ error }}</p>
+    <p v-if="page === 'tasks' && error" class="desk-error" role="alert">{{ error }}</p>
+    <p v-if="page === 'messages' && messageError" class="desk-error" role="alert">{{ messageError }}</p>
     <template v-if="page === 'tasks'">
       <div class="personal-views" aria-label="任务筛选">
-        <button v-for="item in filters" :key="item.id" class="secondary" :aria-pressed="view === item.id" @click="selectView(item.id)">{{ item.label }}</button>
+        <button v-for="item in filters.filter(option => option.id !== 'review' || canReviewProjects)" :key="item.id"
+          class="wb-control" :aria-pressed="view === item.id" @click="selectView(item.id)">{{ item.label }}
+          <span v-if="item.id !== 'completed' || completedReady" class="view-count">{{ buckets[item.id].length }}</span>
+        </button>
       </div>
       <div class="personal-filters">
-        <input id="personal-task-search" ref="taskSearch" v-model="search" placeholder="搜索任务或项目" aria-label="搜索个人任务" />
+        <input id="personal-task-search" ref="taskSearch" v-model="search" placeholder="搜索我的任务" aria-label="搜索个人任务" />
         <div class="personal-filter"><span>所属项目</span>
           <workbench-select v-model="index" :options="choices" label-key="name" label="所属项目" />
         </div>
@@ -27,74 +31,57 @@
       <div class="personal-layout">
         <section class="personal-group">
           <h2>{{ filters.find(item => item.id === view).label }} <span>{{ rows.length }} 项</span></h2>
-          <button class="personal-row" v-for="task in rows" :key="task.taskId" :aria-current="selected?.taskId === task.taskId ? 'true' : 'false'" @click="inspect(task)">
+          <button class="personal-row" v-for="task in rows" :key="task.taskId" :aria-current="taskId === task.taskId ? 'true' : 'false'" @click="inspect(task.taskId)">
             <span class="personal-row-title"><strong>{{ task.title }}</strong><small>{{ task.projectName }} · {{ task.dueAt ? (task.overdue ? '已逾期 · ' : '') + formatTime(task.dueAt) : '未定截止' }}</small></span>
-            <span class="personal-row-status"><span class="tag" :class="task.status">{{ statusLabels[task.status] }}</span></span>
+            <span class="personal-row-status"><span class="tag" :class="task.status">{{ statusLabels[task.status] }}</span><small v-if="taskNote(task)">{{ taskNote(task) }}</small></span>
             <span class="personal-row-action">{{ action(task) }} →</span>
           </button>
           <p v-if="!rows.length" class="empty">{{ (loading || (view === 'completed' && completedLoading)) ? '正在读取…' : '没有符合条件的任务。' }}</p>
         </section>
-        <aside class="personal-details" aria-label="当前任务">
-          <template v-if="selected">
-            <p class="personal-detail-project">{{ selected.projectName }}</p>
-            <div class="detail-title"><h2>{{ selected.title }}</h2><span class="tag" :class="selected.status">{{ statusLabels[selected.status] }}</span></div>
-            <dl class="facts">
-              <dt>计划开始</dt><dd>{{ selected.plannedStartAt ? formatTime(selected.plannedStartAt) : '前置齐备后' }}</dd>
-              <dt>推进方式</dt><dd>{{ selected.startMode === 'automatic' ? '自动开工' : '手动开工' }} · {{ selected.reviewMode === 'executor' ? '提交即完成' : '人工审核' }}</dd>
-              <dt>截止时间</dt><dd>{{ formatTime(selected.dueAt) }}</dd>
-              <dt>交付物</dt><dd>{{ selected.deliverable || '未填写' }}</dd>
-              <dt>验收要求</dt><dd>{{ selected.acceptanceCriteria || '未填写' }}</dd>
-            </dl>
-            <p v-if="selected.blockingTaskIds?.length" class="personal-feedback">等待 {{ selected.blockingTaskIds.length }} 项前置任务通过。</p>
-            <p v-if="selected.progressNote" class="personal-feedback">最近进展 {{ selected.progressNote }}</p>
-            <p v-if="versions[0]?.reviewComment" class="personal-feedback">第 {{ versions[0].versionNo }} 版反馈 {{ versions[0].reviewComment }}</p>
-            <div class="actions personal-detail-actions">
-              <button class="primary" @click="$emit('open', selected.taskId, selected.submission?.submissionId)">{{ action(selected) }} →</button>
-            </div>
-            <details v-if="versions.length" class="personal-history">
-              <summary>成果历史（{{ versions.length }} 版）</summary>
-              <button class="attention-row" v-for="item in versions" :key="item.submissionId" @click="$emit('open', selected.taskId, item.submissionId)">
-                <span><strong>第 {{ item.versionNo }} 版 · {{ formatTime(item.submittedAt) }}</strong><small>{{ item.summary }}</small></span>
-              </button>
-            </details>
-          </template>
-          <template v-else><h2>任务详情</h2><p class="muted small">选择任务，查看交付要求和下一步操作。</p></template>
+        <aside class="personal-details personal-task-details" aria-label="当前任务">
+          <task-detail v-if="taskId" :key="taskId" :id="taskId" :uid="uid" embedded personal @open="inspect" @changed="taskChanged" />
+          <template v-else><h2>任务详情</h2><p class="muted small">选择一项任务，查看交付要求、成果和下一步操作。</p></template>
         </aside>
       </div>
     </template>
 
-    <section v-else-if="page === 'projects'" class="single-panel">
-      <div class="panel-heading"><h2>我的项目</h2><button class="secondary" @click="$emit('join')">邀请码加入</button></div>
-      <section v-for="group in projectGroups" :key="group.label" class="section">
-        <h3>{{ group.label }}</h3>
-        <button v-for="project in group.items" :key="project.projectId" class="attention-row" @click="$emit('project', project.projectId)">
-          <span><strong>{{ project.name }}</strong><small>{{ roleLabels[project.role] }} · {{ project.dueAt ? formatTime(project.dueAt) : '未定截止' }}</small></span>
-          <span class="attention-action">打开项目 →</span>
-        </button>
-        <p v-if="!group.items.length" class="empty">暂无项目</p>
-      </section>
-    </section>
+    <personal-projects v-else-if="page === 'projects'" ref="personalProjects" :projects="projects" :project-id="projectId" :busy="busy"
+      @joined="joinedProject" @left="leftProject" @open-project="openProject" @filter-tasks="filterProject" @invite="$emit('invite', $event)" />
 
-    <section v-else class="single-panel">
-      <div class="panel-heading"><h2>站内消息</h2><button class="secondary" :aria-pressed="unreadOnly" @click="unreadOnly = !unreadOnly">只看未读</button></div>
-      <button v-for="item in visibleMessages" :key="item.notificationId" class="personal-row" @click="openMessage(item)">
-        <span class="personal-row-title"><strong>{{ notificationLabels[item.type] || '任务动态' }}</strong><small>{{ item.projectName }}{{ item.taskTitle ? ' · ' + item.taskTitle : '' }}</small></span>
-        <small>{{ formatTime(item.createdAt) }}</small>
-        <span class="personal-row-action">{{ item.readAt ? '已读' : '未读' }} {{ item.taskId ? '→' : '' }}</span>
-      </button>
-      <p v-if="!visibleMessages.length" class="empty">{{ loading ? '正在读取…' : '暂无消息。' }}</p>
-    </section>
+    <div v-else class="personal-layout personal-message-layout">
+      <section class="personal-group" aria-label="站内消息列表">
+        <h2>消息 <span>{{ visibleMessages.length }} 条</span><button class="wb-control is-quiet" :aria-pressed="unreadOnly" @click="unreadOnly = !unreadOnly">只看未读</button></h2>
+        <button v-for="item in visibleMessages" :key="item.notificationId" class="personal-row" :class="{ 'message-unread': !item.readAt }"
+          :aria-current="activeMessage?.notificationId === item.notificationId ? 'true' : 'false'" @click="openMessage(item)">
+          <span class="personal-row-title"><strong>{{ notificationLabels[item.type] || '任务动态' }}</strong><small>{{ item.projectName }}{{ item.taskTitle ? ' · ' + item.taskTitle : '' }}</small></span>
+          <small>{{ formatTime(item.createdAt) }}</small>
+          <span class="personal-row-action">{{ item.readAt ? '查看' : '未读' }} →</span>
+        </button>
+        <p v-if="!visibleMessages.length" class="empty">{{ loadingMessages ? '正在读取…' : '暂无消息。' }}</p>
+      </section>
+      <aside class="personal-details personal-task-details" aria-label="消息详情">
+        <template v-if="activeMessage">
+          <task-detail v-if="messageTaskId" :key="messageTaskId" :id="messageTaskId" :uid="uid"
+            :requested-version="messageTaskId === activeMessage.taskId ? activeMessage.submissionId : ''"
+            embedded personal @open="messageTaskId = $event" @changed="taskChanged" />
+          <template v-else><h2>{{ notificationLabels[activeMessage.type] || '任务动态' }}</h2><p class="muted small">{{ activeMessage.projectName }} · {{ formatTime(activeMessage.createdAt) }}</p></template>
+        </template>
+        <template v-else><h2>消息详情</h2><p class="muted small">选择一条消息，查看对应的任务或成果版本。</p></template>
+      </aside>
+    </div>
   </section>
 </template>
 
 <script>
 import WorkbenchSelect from '@/components/workbench-select/workbench-select.vue'
-import { callProject, listAll, dateParts, formatTime, notificationLabels, roleLabels, statusLabels } from '@/services/project.js'
+import TaskDetail from '@/components/task-detail/task-detail.vue'
+import PersonalProjects from './personal-projects.vue'
+import { callProject, listAll, dateParts, formatTime, notificationLabels, statusLabels } from '@/services/project.js'
 
 export default {
-  components: { WorkbenchSelect },
-  props: { projects: { type: Array, required: true }, actor: String, uid: { type: String, required: true } },
-  emits: ['open', 'join', 'project', 'preferences'],
+  components: { WorkbenchSelect, TaskDetail, PersonalProjects },
+  props: { projects: { type: Array, required: true }, actor: String, uid: { type: String, required: true }, projectId: String, busy: Boolean },
+  emits: ['joined', 'left', 'project', 'preferences', 'invite', 'changed'],
   data() {
     return {
       pages: [{ id: 'tasks', label: '我的任务' }, { id: 'projects', label: '我的项目' }, { id: 'messages', label: '站内消息' }],
@@ -102,50 +89,39 @@ export default {
         { id: 'todo', label: '待办' }, { id: 'today', label: '今日到期' }, { id: 'overdue', label: '逾期' },
         { id: 'pending', label: '我的待审 / 复核' }, { id: 'completed', label: '已完成' }, { id: 'review', label: '待我审核' }
       ],
-      statusLabels, roleLabels, notificationLabels, request: 0, versions: [], todo: [], pending: [], completed: [], review: [], messages: [],
-      completedReady: false, completedLoading: false,
-      page: 'tasks', view: 'todo', index: 0, date: '', search: '', unreadOnly: false, loading: true, selected: null, error: ''
+      statusLabels, notificationLabels, todo: [], pending: [], completed: [], review: [], messages: [],
+      request: 0, completedReady: false, completedLoading: false, loadingMessages: true,
+      page: 'tasks', view: 'todo', projectFilter: '', date: '', search: '', unreadOnly: false, loading: true,
+      taskId: '', activeMessage: null, messageTaskId: '', error: '', messageError: ''
     }
   },
   computed: {
     choices() { return [{ name: '全部项目' }, ...this.projects] },
-    projectGroups() {
-      return [
-        { label: '我管理的项目', items: this.projects.filter(project => ['owner', 'admin'].includes(project.role)) },
-        { label: '我参与的项目', items: this.projects.filter(project => project.role === 'member') }
-      ]
+    index: {
+      get() { return Math.max(0, this.choices.findIndex(item => item.projectId === this.projectFilter)) },
+      set(value) { this.projectFilter = this.choices[value]?.projectId || '' }
     },
-    rows() {
+    reviewProjects() {
+      return this.projects.filter(project => ['owner','admin'].includes(project.role) && project.workflow?.preset !== 'personal')
+    },
+    canReviewProjects() { return this.reviewProjects.length > 0 },
+    buckets() {
       const today = dateParts().date
       const query = this.search.trim().toLocaleLowerCase()
-      const source = { review: this.review, pending: this.pending, completed: this.completed }[this.view] ?? this.todo
-      return source.filter(task => {
-        const due = Number.isFinite(task.dueAt) ? dateParts(task.dueAt).date : ''
-        return (!this.index || task.projectId === this.choices[this.index]?.projectId) &&
-          (!this.date || due === this.date) && (this.view !== 'today' || due === today) &&
-          (this.view !== 'overdue' || task.overdue) &&
-          (task.title + ' ' + (task.projectName || '')).toLocaleLowerCase().includes(query)
-      })
+      const filter = rows => rows.filter(task => (!this.projectFilter || this.projectFilter === task.projectId) &&
+        (!this.date || (Number.isFinite(task.dueAt) && dateParts(task.dueAt).date === this.date)) &&
+        (task.title + ' ' + (task.projectName || '')).toLocaleLowerCase().includes(query))
+      const todo = filter(this.todo)
+      return {
+        todo, today: todo.filter(task => Number.isFinite(task.dueAt) && dateParts(task.dueAt).date === today),
+        overdue: todo.filter(task => task.overdue), pending: filter(this.pending), completed: filter(this.completed), review: filter(this.review)
+      }
     },
+    rows() { return this.buckets[this.view] },
     unreadCount() { return this.messages.filter(item => !item.readAt).length },
     visibleMessages() { return this.unreadOnly ? this.messages.filter(item => !item.readAt) : this.messages }
   },
-  watch: {
-    rows(next) {
-      if (this.selected && !next.some(item => item.taskId === this.selected.taskId)) this.selected = null
-    }
-  },
-  async mounted() {
-    const settled = await Promise.allSettled([
-      listAll('listMyTasks', { view: 'todo' }).then(items => { this.todo = items }),
-      listAll('listMyTasks', { view: 'pending_review' }).then(items => { this.pending = items }),
-      listAll('listMyNotifications').then(items => { this.messages = items }),
-      this.readReviews()
-    ])
-    const failures = settled.filter(result => result.status === 'rejected').map(result => result.reason.message)
-    if (failures.length) this.error = failures.join(' · ')
-    this.loading = false
-  },
+  mounted() { this.loadTasks(); this.loadMessages() },
   methods: {
     formatTime,
     focusSearch() {
@@ -158,13 +134,43 @@ export default {
         // #endif
       })
     },
+    showProjects(focusJoin) {
+      this.page = 'projects'
+      if (focusJoin) this.$nextTick(() => this.$refs.personalProjects?.focusJoin())
+    },
+    filterProject(projectId) {
+      this.projectFilter = projectId
+      this.date = ''
+      this.search = ''
+      this.selectView('todo')
+      this.focusSearch()
+    },
+    openProject(projectId, view) { this.$emit('project', projectId, view) },
+    joinedProject(project) {
+      this.$emit('joined', project)
+      this.$nextTick(() => this.reloadTaskLists())
+    },
+    leftProject(projectId) {
+      this.$emit('left', projectId)
+      if (this.projectFilter === projectId) this.projectFilter = ''
+      this.taskId = ''
+      this.activeMessage = null
+      this.messageTaskId = ''
+      this.$nextTick(() => { this.reloadTaskLists(); this.loadMessages() })
+    },
     action(task) {
-      if (task.canReview) return '处理审核'
+      if (task.canReview) return task.status === 'recheck' ? '处理复核' : '处理审核'
       if (task.canConfirmRecheck) return '确认复核'
       if (task.blockingTaskIds?.length) return '查看前置'
       if (task.status === 'ready' && task.startMode === 'automatic') return '等待自动开工'
       if (task.status === 'in_progress' && task.reviewMode === 'executor') return '提交并完成'
       return { ready: '开始任务', in_progress: '提交成果', changes_requested: '查看反馈并补交' }[task.status] || '查看详情'
+    },
+    taskNote(task) {
+      if (task.blockingTaskIds?.length) return '等待 ' + task.blockingTaskIds.length + ' 项前置'
+      if (task.status === 'scheduled' && task.plannedStartAt) return formatTime(task.plannedStartAt) + ' 可开始'
+      if (task.submission?.versionNo) return '第 ' + task.submission.versionNo + ' 版'
+      return ''
     },
     async readAcrossProjects(projects, method, filters, include) {
       const queue = [...projects]
@@ -182,48 +188,65 @@ export default {
       await Promise.all([worker(), worker(), worker()])
       return { rows, failures }
     },
-    async readReviews() {
-      const { rows, failures } = await this.readAcrossProjects(this.projectGroups[0].items, 'listPendingReviews', {}, row => row.canReview)
-      this.review = rows.sort((a,b) => (b.submission?.submittedAt || 0) - (a.submission?.submittedAt || 0))
-      if (failures.length) throw new Error('审核队列读取失败 · ' + failures.join(' · '))
+    async loadTasks() {
+      const request = ++this.request
+      this.loading = true
+      this.error = ''
+      const settled = await Promise.allSettled([
+        listAll('listMyTasks', { view: 'todo' }),
+        listAll('listMyTasks', { view: 'pending_review' }),
+        this.readAcrossProjects(this.reviewProjects, 'listPendingReviews', {}, row => row.canReview)
+      ])
+      if (request !== this.request) return
+      if (settled[0].status === 'fulfilled') this.todo = settled[0].value
+      if (settled[1].status === 'fulfilled') this.pending = settled[1].value
+      const review = settled[2].value
+      if (review) this.review = review.rows.sort((a,b) => (b.submission?.submittedAt || 0) - (a.submission?.submittedAt || 0))
+      const failures = settled.filter(result => result.status === 'rejected').map(result => result.reason.message)
+      this.error = [...failures, ...(review?.failures || [])].join(' · ')
+      this.loading = false
+    },
+    async loadMessages() {
+      this.loadingMessages = true
+      this.messageError = ''
+      try { this.messages = await listAll('listMyNotifications') }
+      catch (error) { this.messageError = error.message }
+      finally { this.loadingMessages = false }
     },
     async selectView(id) {
       this.view = id
       if (id !== 'completed' || this.completedReady || this.completedLoading) return
       this.completedLoading = true
       try {
-        const { rows, failures } = await this.readAcrossProjects(this.projects, 'listProjectTasks', {
-          assigneeUid: this.uid, status: 'approved'
-        }, () => true)
+        const { rows, failures } = await this.readAcrossProjects(this.projects, 'listProjectTasks', { assigneeUid: this.uid, status: 'approved' }, () => true)
         this.completed = rows.sort((a,b) => (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity))
         this.completedReady = failures.length === 0
         if (failures.length) this.error = '已完成任务读取失败 · ' + failures.join(' · ')
       } finally { this.completedLoading = false }
     },
-    async inspect(task) {
-      this.selected = { ...task }
-      this.versions = []
-      const request = ++this.request
-      try {
-        const [detail, history] = await Promise.all([
-          callProject('getTask', { taskId: task.taskId }), listAll('listSubmissions', { taskId: task.taskId })
-        ])
-        if (request !== this.request || this.selected?.taskId !== task.taskId) return
-        this.selected = { ...task, ...detail }
-        this.versions = history
-      } catch (error) {
-        if (request === this.request && this.selected?.taskId === task.taskId) this.error = error.message
-      }
+    reloadTaskLists() {
+      this.completedReady = false
+      this.loadTasks()
+      if (this.view === 'completed') this.selectView('completed')
+    },
+    inspect(taskId) { this.taskId = taskId },
+    taskChanged(projectId) {
+      this.$emit('changed', projectId)
+      this.reloadTaskLists()
     },
     async openMessage(item) {
+      this.activeMessage = item
+      this.messageTaskId = item.taskId || ''
+      this.messageError = ''
       if (!item.readAt) {
         try {
           const result = await callProject('markRead', { notificationId: item.notificationId })
           item.readAt = result.readAt
-        } catch (error) { this.error = error.message }
+        } catch (error) { this.messageError = error.message }
       }
-      if (item.taskId) this.$emit('open', item.taskId, item.submissionId)
     }
   }
 }
 </script>
+
+<style src="@/styles/personal-workbench.css"></style>

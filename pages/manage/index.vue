@@ -6,22 +6,22 @@
     :busy="busy" :collapsed="sidebarCollapsed" :expanded="expanded" :review-count="myReviews.length"
     @toggle="sidebarCollapsed = !sidebarCollapsed" @create="viewerUid ? editProject(false) : goAccount()" @search="focusTaskSearch"
     @navigate="tab = $event" @projects="toggleProjectList" @select-project="switchProject" @account="goAccount"
-    @join="join" @password="changePassword" @logout="signOut" />
+    @join="showPersonalJoin" @password="changePassword" @logout="signOut" />
   <main class="workspace-main">
     <header class="workspace-header">
       <div class="workspace-location"><span>工作台</span><span>/</span><strong>{{ tabs.find(item => item.id === tab)?.title }}</strong>
-        <span v-if="project && !['personal','recycle','projects','account','detail'].includes(tab)" class="role-label">{{ roleLabels[project.role] }}</span>
+        <span v-if="project && !['personal','recycle','account','detail'].includes(tab)" class="role-label">{{ roleLabels[project.role] }}</span>
       </div>
       <div class="workspace-actions">
         <workbench-select v-model="themeIndex" :options="themes" label-key="name" label="视觉主题" appearance="theme" />
         <button v-if="tab === 'overview'" class="wb-control is-quiet motion-toggle" :aria-pressed="motion" @click="motion = !motion"><i>≋</i> 背景动效</button>
         <button v-if="project && ['overview','plan','delivery'].includes(tab)" class="wb-control is-quiet" @click="tab = 'members'">项目成员</button>
-        <button v-if="owner && !['personal','projects','recycle','account','detail'].includes(tab)" class="wb-control" :disabled="busy" @click="editProject(true)">项目设置</button>
+        <button v-if="owner && !['personal','recycle','account','detail'].includes(tab)" class="wb-control" :disabled="busy" @click="editProject(true)">项目设置</button>
       </div>
       <workbench-loading v-if="busy" :label="pendingLabel" />
     </header>
         <view v-if="failure && !dialog" class="error" role="alert">{{ failure }}</view>
-        <view v-if="!sessionReady || (busy && !project && tab !== 'recycle')" class="panel empty initial-load" aria-hidden="true">
+        <view v-if="!sessionReady || (busy && !projectsReady)" class="panel empty initial-load" aria-hidden="true">
           <span></span><span></span>
         </view>
         <view v-else-if="!viewerUid" class="panel empty">
@@ -33,7 +33,8 @@
           <button class="wb-control" @click="load">重新读取项目</button>
         </view>
         <personal-desk v-else-if="tab === 'personal'" ref="personalDesk" :key="refreshId" :projects="projects" :actor="actorName" :uid="viewerUid"
-          @join="join" @open="openTask" @project="switchProject" @preferences="goAccount" />
+          :project-id="project?.projectId" :busy="busy" @joined="personalJoined" @left="personalLeft" @project="switchProject"
+          @invite="newInvite" @changed="updateTaskViews($event, false)" @preferences="goAccount" />
         <section v-else-if="tab === 'account'" class="account-view">
           <div class="personal-heading"><div><h1>我的账户</h1><p class="muted">{{ actorName }}</p></div></div>
           <section class="single-panel account-settings">
@@ -48,6 +49,7 @@
             <p v-else class="muted small" role="status">正在读取默认设置…</p>
           </section>
           <div class="account-actions">
+            <button class="secondary" :disabled="busy" @click="showPersonalJoin">加入项目</button>
             <button class="secondary" :disabled="busy" @click="changePassword">修改密码</button>
             <button class="secondary" :disabled="busy" @click="signOut">退出登录</button>
           </div>
@@ -57,22 +59,11 @@
           <task-detail :key="detailId" :id="detailId" :requested-version="detailVersion" :uid="viewerUid"
             @open="openTask" @changed="updateTaskViews" />
         </section>
-        <section class="single-panel" v-else-if="tab === 'projects'">
-          <div class="panel-heading"><h2>我的项目</h2><button class="secondary" @click="join">邀请码加入</button></div>
-          <section v-for="group in projectGroups" :key="group.name" class="section">
-            <h3>{{ group.name }}</h3>
-            <button v-for="item in group.items" :key="item.projectId" class="attention-row" @click="switchProject(item.projectId)">
-              <span><strong>{{ item.name }}</strong><small>{{ item.dueAt ? formatTime(item.dueAt) : '未设截止' }} · {{ roleLabels[item.role] }}</small></span>
-              <span>{{ metrics[item.projectId] || '查看项目' }} →</span>
-            </button>
-            <p v-if="!group.items.length" class="empty">暂无项目</p>
-          </section>
-        </section>
         <view v-else-if="!project && tab !== 'recycle'" class="panel empty">
           <text class="heading">还没有项目</text>
           <text class="muted">创建项目后，即可分配任务和编排依赖。</text>
           <button class="primary" @click="editProject(false)">新建项目</button>
-          <button class="wb-control" @click="join">邀请码加入</button>
+          <button class="wb-control" @click="showPersonalJoin">邀请码加入</button>
         </view>
         <template v-else>
 
@@ -215,8 +206,7 @@
 
           <view v-else-if="tab === 'members'" class="panel">
             <button v-if="!owner" class="secondary" @click="leave">退出项目</button>
-            <view class="between"><text class="section-title">项目成员</text><button v-if="owner && !personalProject" class="wb-control" :disabled="busy" @click="newInvite">生成邀请码</button></view>
-            <view v-if="invite" class="record between"><text selectable>{{ invite.code }} · 有效至 {{ formatTime(invite.expiresAt) }}</text><button class="wb-control" @click="copyInvite">复制</button></view>
+            <view class="between"><text class="section-title">项目成员</text><button v-if="owner && !personalProject" class="wb-control" :disabled="busy" @click="newInvite(project)">管理邀请码</button></view>
             <view v-for="member in members" :key="member.uid" class="record between member-record">
               <view class="member-id">
                 <member-avatar :src="member.avatar" :name="member.nickname" :size="34" :role="member.role" />
@@ -385,12 +375,10 @@
           <text class="label">确认新密码</text><input class="input" type="password" v-model="dialog.newPassword2" maxlength="20" placeholder="再次输入新密码" />
           <view class="toolbar dialog-actions"><button class="primary" :disabled="busy" @click="submitPassword">确认修改</button></view>
         </template>
-        <template v-else-if="dialog.kind === 'invite'">
-          <text class="label">邀请码</text><input class="input" v-model="dialog.code" maxlength="64" placeholder="填写邀请码" @confirm="submitInvite" />
-          <view class="toolbar dialog-actions"><button class="primary" :disabled="busy" @click="submitInvite">加入项目</button></view>
-        </template>
+
       </view>
     </view>
+    <workbench-invite :key="viewerUid" :project="inviteProject" @close="inviteProject = null" @generated="syncInvitedProject" />
   </view>
 </template>
 
@@ -398,6 +386,7 @@
 import '@/styles/workbench.css'
 import '@/styles/workbench-controls.css'
 import '@/styles/workbench-task-pane.css'
+import WorkbenchInvite from '@/components/workbench-invite/workbench-invite.vue'
 import WorkbenchLoading from '@/components/workbench-loading/workbench-loading.vue'
 import PersonalDesk from './personal.vue'
 import WorkbenchSidebar from '@/components/workbench-sidebar/workbench-sidebar.vue'
@@ -430,26 +419,26 @@ function valuesBy(items, key, value) {
 }
 
 export default {
-  components: { WorkbenchLoading, WorkbenchSidebar, WorkbenchSelect, PersonalDesk, TaskInspector, TaskDetail, PlanGraph, MemberAvatar, WorkflowOptions },
+  components: { WorkbenchInvite, WorkbenchLoading, WorkbenchSidebar, WorkbenchSelect, PersonalDesk, TaskInspector, TaskDetail, PlanGraph, MemberAvatar, WorkflowOptions },
   data() {
     return {
       tabs: [
         {id:'personal', title:'个人工作台', icon:'personal'}, {id:'overview', title:'项目概览', icon:'overview'},
         {id:'plan', title:'工作网络', icon:'plan'}, {id:'delivery', title:'成果与审核', icon:'review'},
         {id:'account', title:'我的账户', extra:true}, {id:'detail', title:'任务详情', extra:true},
-        {id:'members', title:'项目成员', extra:true}, {id:'projects', title:'我的项目', extra:true}, {id:'activity', title:'项目动态', icon:'log'},
+        {id:'members', title:'项目成员', extra:true}, {id:'activity', title:'项目动态', icon:'log'},
         {id:'recycle', title:'最近删除', icon:'trash'}
       ],
       themes: [{id:'mint',name:'薄荷水波'}, {id:'amber',name:'琥珀风场'}, {id:'space',name:'深空轨道'}],
       themeIndex: [0,1,2].includes(uni.getStorageSync('yx-theme')) ? uni.getStorageSync('yx-theme') : 0,
       motion: uni.getStorageSync('yx-motion') !== false, light: {}, expanded: true, refreshId: 0,
-      activity: [], notificationLabels, unread:false, metrics:{},
+      activity: [], notificationLabels, unread:false,
       detailId:'', detailVersion:'', detailBack:'personal', deliveryVersion:'', dependencyNotice:'',
       preference:workflowSettings(), preferenceReady:false, preferenceLoading:false,
       taskDate:'', onlyMine:false, localOrder:[], checked:[], batchMode:false, batchActionIndex:0,
       batchActions:[{ id:'withdraw_publication', label:'撤回派发' }, { id:'revoke_acceptance', label:'撤回验收' }],
       policies: [{ id: 'preserve', title: '一级 · 保留原通过结果' }, { id: 'automatic', title: '二级 · 受影响成果进入复核' }, { id: 'owner_confirmation', title: '三级 · 组长确认后进入复核' }],
-      projects: [], project: null, tasks: [], reviews: [], members: [], formerMembers: [], progress: null, invite: null,
+      projects: [], project: null, tasks: [], reviews: [], members: [], formerMembers: [], progress: null, inviteProject: null,
       deletedProjects: [], deletedTasks: [], purgeJob: null,
       sidebarCollapsed: false, taskPaneOpen: false, taskPaneView: 'detail', taskQuery: '', taskFilterIndex: 0,
       taskFilters: [
@@ -469,9 +458,6 @@ export default {
     detailBackTitle() { return this.tabs.find(item => item.id === this.detailBack)?.title || '工作台' },
     preferenceIndex() { return Math.max(0, this.workflowPresets.findIndex(item => item.id === this.preference.preset)) },
     batchAction() { return this.batchActions[this.batchActionIndex].id },
-    projectGroups() {
-      return ['我创建的','我加入的'].map((name,i) => ({name, items:this.projects.filter(item => (item.createdBy === this.viewerUid) === (i === 0))}))
-    },
     manager() { return ['owner','admin'].includes(this.project?.role) },
     actorName() {
       if (!this.viewerUid) return '登录'
@@ -594,18 +580,28 @@ export default {
         this.busy = false
       }
     },
-    join() { if (this.busy) return; this.failure = ''; this.dialog = { kind: 'invite', title: '加入项目', code: '' } },
-    submitInvite() {
-      const code = (this.dialog.code || '').trim()
-      if (!code) { this.failure = '请填写邀请码'; return }
-      this.run(async () => {
-        const item = await callProject('joinProject', { code })
-        this.dialog = null
-        await this.readProjects()
-        await this.readProject(item.projectId)
-        this.tab = 'overview'
-        uni.showToast({ title: item.alreadyMember ? '你已加入该项目' : '已加入项目', icon: 'none' })
-      })
+    showPersonalProjects(focusJoin = false) {
+      if (!this.viewerUid) return this.goAccount()
+      if (this.busy) return
+      this.tab = 'personal'
+      this.$nextTick(() => this.$refs.personalDesk?.showProjects(focusJoin))
+    },
+    showPersonalJoin() { this.showPersonalProjects(true) },
+    personalJoined(project) {
+      const { alreadyMember, ...item } = project
+      if (this.projects.some(row => row.projectId === item.projectId)) {
+        this.projects = this.projects.map(row => row.projectId === item.projectId ? item : row)
+      } else {
+        this.projects = [...this.projects, item]
+      }
+      if (this.project?.projectId === item.projectId) this.project = item
+      else if (!this.project) return this.run(() => this.readProject(item.projectId), '正在读取项目…')
+    },
+    personalLeft(projectId) {
+      this.projects = this.projects.filter(item => item.projectId !== projectId)
+      if (this.project?.projectId !== projectId) return
+      Object.assign(this, { project: null, tasks: [], reviews: [], members: [], formerMembers: [], progress: null, selectedId: '' })
+      if (this.projects.length) return this.run(() => this.readProject(this.projects[0].projectId), '正在读取项目…')
     },
     leave() {
       const projectId = this.project.projectId
@@ -624,7 +620,7 @@ export default {
       // #endif
     },
     shortcut(event) {
-      if (event.defaultPrevented) return
+      if (event.defaultPrevented || this.inviteProject) return
       if (event.key === 'Escape' && this.dialog) { this.close(); return }
       if (this.dialog || !this.project) return
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
@@ -674,21 +670,6 @@ export default {
       if (!this.viewerUid) return
       if (this.tab === 'account' && !this.preferenceReady) return this.readPreference()
       if (this.tab === 'recycle') return this.loadRecycle()
-      if (this.tab === 'projects') {
-        this.metrics = {}
-        const metrics = this.metrics
-        const queue = [...this.projects]
-        const worker = async () => {
-          while (queue.length && this.tab === 'projects') {
-            const {projectId} = queue.shift()
-            try {
-              const [people, stats] = await Promise.all([listAll('listMembers',{projectId}), callProject('getProjectProgress',{projectId})])
-              if (this.metrics === metrics) metrics[projectId] = people.length+' 人 · 已完成 '+stats.approved+'/'+stats.total
-            } catch (error) { this.failure = error.message }
-          }
-        }
-        return Promise.all([worker(),worker()])
-      }
       if (this.tab === 'activity' && this.project) {
         return this.run(async () => {
           this.activity = await listAll('listMyNotifications')
@@ -743,8 +724,8 @@ export default {
       this.deliveryVersion = version
       this.tab = 'delivery'
     },
-    updateTaskViews(projectId) {
-      this.refreshId++
+    updateTaskViews(projectId, remountPersonal = true) {
+      if (remountPersonal) this.refreshId++
       if (projectId === this.project?.projectId) return this.run(() => this.readProject(projectId))
     },
     memberCount(uid, status) { return this.progress?.byAssignee?.find(item => item.uid === uid)?.counts?.[status] || 0 },
@@ -811,8 +792,7 @@ export default {
     toggleProjectList() {
       // #ifdef H5
       if (matchMedia('(max-width:760px)').matches) {
-        this.tab = 'projects'
-        return
+        return this.showPersonalProjects()
       }
       // #endif
       if (this.sidebarCollapsed) {
@@ -822,11 +802,11 @@ export default {
       }
       this.expanded = !this.expanded
     },
-    switchProject(projectId) {
+    switchProject(projectId, view = 'overview') {
       return this.run(async () => {
         this.dialog = null
         await this.readProject(projectId)
-        this.tab = 'overview'
+        this.tab = view
         this.taskPaneOpen = false
         this.taskQuery = ''
         this.taskFilterIndex = 0
@@ -839,7 +819,6 @@ export default {
       const manager = ['owner','admin'].includes(project.role)
       const changed = this.project?.projectId !== projectId
       if (changed) {
-        this.invite = null
         this.taskDate = ''; this.onlyMine = false
         this.checked = []; this.batchMode = false; this.batchActionIndex = 0
       }
@@ -1053,12 +1032,18 @@ export default {
     confirmDialog(title, content, apply) {
       uni.showModal({ title, content, success: ({ confirm }) => { if (confirm) apply() } })
     },
-    newInvite() {
-      this.confirmDialog('生成邀请码', '当前邀请码将失效。', () => this.run(async () => {
-        this.invite = await callProject('rotateInvite', { projectId: this.project.projectId })
-      }))
+    newInvite(project) {
+      if (this.busy || project?.role !== 'owner' || project.workflow?.preset === 'personal') return
+      this.inviteProject = project
     },
-    copyInvite() { uni.setClipboardData({ data: this.invite.code }) },
+    syncInvitedProject(projectId) {
+      return this.run(async () => {
+        const project = await callProject('getProject', { projectId })
+        this.projects = this.projects.map(item => item.projectId === projectId ? project : item)
+        if (this.project?.projectId === projectId) this.project = project
+        if (project.role !== 'owner' && this.inviteProject?.projectId === projectId) this.inviteProject = null
+      }, '正在更新项目信息…')
+    },
     callMember(method, member, data = {}) {
       return this.run(async () => {
         const projectId = this.project.projectId
