@@ -93,10 +93,24 @@ async function purgeAttachments(filter, job, storage) {
   return rows.length
 }
 
+async function unlinkTaskReferences(projectId, taskId) {
+  const rows = await rowsOf('tasks', { projectId, referenceFromIds: taskId }, 25)
+  for (const row of rows) {
+    await inTransaction(async transaction => {
+      const task = await getDoc(transaction, 'tasks', row._id)
+      if (!task?.referenceFromIds?.includes(taskId)) return
+      const referenceFromIds = task.referenceFromIds.filter(id => id !== taskId)
+      await transaction.collection('tasks').doc(row._id).update({ referenceFromIds })
+    })
+  }
+  return rows.length
+}
+
 async function purgeTaskRecords(job, taskId, storage) {
   if (await purgeAttachments({ projectId: job.projectId, taskId }, job, storage)) return false
   if (await removeRows('task_submissions', { taskId })) return false
   if (await removeRows('notifications', { projectId: job.projectId, taskId })) return false
+  if (job.scope === 'task' && await unlinkTaskReferences(job.projectId, taskId)) return false
   if (await getDoc(db, 'tasks', taskId)) await db.collection('tasks').doc(taskId).remove()
   return true
 }

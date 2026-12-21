@@ -39,8 +39,9 @@ export function orderTaskLayers(tasks, layers) {
 
 export function formatDependencyError(error, names) {
   const cycle = error.data?.cycle
-  return error.code === 'DEPENDENCY_CYCLE' && Array.isArray(cycle) && cycle.length
-    ? '任务依赖形成循环：' + cycle.map(id => names[id] || id).join(' → ')
+  const label = { DEPENDENCY_CYCLE: '任务依赖形成循环', GRAPH_CYCLE: '工作网络连线形成循环' }[error.code]
+  return label && Array.isArray(cycle) && cycle.length
+    ? label + '：' + cycle.map(id => names[id] || id).join(' → ')
     : error.message
 }
 
@@ -50,6 +51,28 @@ export function withPrerequisites(tasks, taskId, prerequisiteIds) {
 
 export function acceptsDependencies(task) {
   return ['draft', 'ready', 'waiting', 'scheduled', 'pending_review', 'recheck', 'approved'].includes(task.status)
+}
+
+function connectionCycle(byId, from, to, includeReferences = false) {
+  const nextInCycle = new Map([[from, null]])
+  const pending = [from]
+  for (const id of pending) {
+    if (id === to) {
+      const chain = [to]
+      for (let next = nextInCycle.get(to); next !== null; next = nextInCycle.get(next)) chain.push(next)
+      chain.push(to)
+      return chain
+    }
+    const task = byId.get(id)
+    const sources = task?.prerequisiteIds ?? []
+    const references = includeReferences ? task?.referenceFromIds ?? [] : []
+    for (const parent of [...sources, ...references]) {
+      if (!byId.has(parent) || nextInCycle.has(parent)) continue
+      nextInCycle.set(parent, id)
+      pending.push(parent)
+    }
+  }
+  return null
 }
 
 export function checkDependency(tasks, from, to) {
@@ -62,22 +85,8 @@ export function checkDependency(tasks, from, to) {
   if ((child.prerequisiteIds || []).includes(from)) return { error: '这条依赖已经存在。' }
   if (parent.status === 'draft' && child.status !== 'draft') return { error: '已发布任务的前置任务必须先发布。' }
 
-  // Walk the proposed parent's prerequisites. Finding the child closes a cycle.
-  const nextInCycle = new Map([[from, null]])
-  const pending = [from]
-  for (const id of pending) {
-    if (id === to) {
-      const chain = [to]
-      for (let next = nextInCycle.get(to); next !== null; next = nextInCycle.get(next)) chain.push(next)
-      chain.push(to)
-      return { error: '任务依赖形成循环：' + chain.map(taskId => byId.get(taskId).title).join(' → ') }
-    }
-    for (const idBefore of byId.get(id)?.prerequisiteIds || []) {
-      if (nextInCycle.has(idBefore)) continue
-      nextInCycle.set(idBefore, id)
-      pending.push(idBefore)
-    }
-  }
+  const cycle = connectionCycle(byId, from, to)
+  if (cycle) return { error: '任务依赖形成循环：' + cycle.map(id => byId.get(id).title).join(' → ') }
   const reviewChange = ['pending_review', 'recheck', 'approved'].includes(child.status)
   const timingWarning = Number.isFinite(parent.dueAt) && Number.isFinite(child.plannedStartAt) && parent.dueAt > child.plannedStartAt
   return {
@@ -86,13 +95,53 @@ export function checkDependency(tasks, from, to) {
   }
 }
 
+export function checkCanvasLink(tasks, from, to) {
+  const target = tasks.find(task => task.taskId === to)
+  if (target?.status !== 'approved') {
+    const result = { kind: 'dependency', ...checkDependency(tasks, from, to) }
+    if (result.error) return result
+    const cycle = canvasCycle(tasks, from, to)
+    return cycle ? { ...result, error: '工作网络连线形成循环：' + cycle } : result
+  }
+  const kind = 'reference'
+  const source = tasks.find(task => task.taskId === from)
+  if (!source) return { kind, error: '请选择当前项目中的两个任务。' }
+  if (from === to) return { kind, error: '任务不能关联自身。' }
+  if (source.status === 'draft') return { kind, error: '来源任务发布后才可以添加关联标记。' }
+  if (target.prerequisiteIds?.includes(from)) return { kind, error: '这两个任务已有同方向的前置关系。' }
+  if (target.referenceFromIds?.includes(from)) return { kind, error: '这条关联标记已经存在。' }
+  const cycle = canvasCycle(tasks, from, to)
+  if (cycle) return { kind, error: '工作网络连线形成循环：' + cycle }
+  return { kind, warning: '松手保存为关联标记，仅作记录。' }
+}
+
+function canvasCycle(tasks, from, to) {
+  const byId = new Map(tasks.map(task => [task.taskId, task]))
+  return connectionCycle(byId, from, to, true)?.map(id => byId.get(id).title).join(' → ')
+}
+
+function relationshipsForLayout(tasks) {
+  const ordered = tasks.map(task => ({ ...task, prerequisiteIds: [...(task.prerequisiteIds ?? [])] }))
+  const byId = new Map(ordered.map(task => [task.taskId, task]))
+  const backLinks = []
+  for (const target of ordered) {
+    for (const from of target.referenceFromIds ?? []) {
+      if (!byId.has(from) || from === target.taskId || target.prerequisiteIds.includes(from)) continue
+      if (connectionCycle(byId, from, target.taskId)) backLinks.push([from, target.taskId])
+      else target.prerequisiteIds.push(from)
+    }
+  }
+  return { ordered, backLinks }
+}
+
 export function arrangeTaskPositions(tasks, { width, height, columnStep, rowStep, margin }) {
-  const { layers, unresolved } = taskLayers(tasks)
+  const { ordered: visualTasks, backLinks } = relationshipsForLayout(tasks)
+  const { layers, unresolved } = taskLayers(visualTasks)
   if (unresolved.length) throw new Error('依赖中有循环，无法自动整理。')
   if (!layers.length) return {}
-  const ordered = orderTaskLayers(tasks, layers)
-  const nodes = new Map(tasks.map(task => [task.taskId, { parents: [], children: [] }]))
-  for (const task of tasks) {
+  const ordered = orderTaskLayers(visualTasks, layers)
+  const nodes = new Map(visualTasks.map(task => [task.taskId, { parents: [], children: [] }]))
+  for (const task of visualTasks) {
     const child = nodes.get(task.taskId)
     for (const id of task.prerequisiteIds || []) {
       const parent = nodes.get(id)
@@ -105,7 +154,8 @@ export function arrangeTaskPositions(tasks, { width, height, columnStep, rowStep
   const layout = ordered.map((layer, level) => layer.map((id, row) => Object.assign(nodes.get(id), {
     level, x: margin + level * columnStep, y: margin + ((maxRows - layer.length) / 2 + row) * rowStep
   })))
-  placeAroundDependencies([...nodes.values()], layout, { width, height, rowStep, margin })
+  const markers = backLinks.map(([from, to]) => ({ from: nodes.get(from), to: nodes.get(to) }))
+  placeAroundDependencies([...nodes.values()], layout, { width, height, rowStep, margin, markers })
   return Object.fromEntries([...nodes].map(([id, { x, y }]) => [id, { x, y }]))
 }
 
@@ -127,11 +177,11 @@ function curveSample(edge, x) {
   return t * t * (3 - 2 * t)
 }
 
-function placeAroundDependencies(nodes, layers, { width, height, rowStep, margin }) {
+function placeAroundDependencies(nodes, layers, { width, height, rowStep, margin, markers }) {
   const edges = nodes.flatMap(from => from.children.map(to => ({
     from, to, left: from.x + width, right: to.x - 5,
   })))
-  if (edges.length < 2 || nodes.length > 48 || edges.length > 180) return
+  if (edges.length + markers.length < 2 || nodes.length > 48 || edges.length + markers.length > 180) return
 
   // Offsets for each horizontal sample stay constant as cards move vertically.
   const obstacles = edges.flatMap(edge => nodes.filter(node => node !== edge.from && node !== edge.to
@@ -156,7 +206,7 @@ function placeAroundDependencies(nodes, layers, { width, height, rowStep, margin
       edgePairs.push({ a, b, samples })
     }
   }
-  if (!obstacles.length && !edgePairs.length) return
+  if (!obstacles.length && !edgePairs.length && !markers.length) return
 
   const yAt = (edge, fraction) => edge.from.y + (edge.to.y - edge.from.y) * fraction
   function score() {
@@ -187,6 +237,7 @@ function placeAroundDependencies(nodes, layers, { width, height, rowStep, margin
     }
     cost += (bottom - top) / 40
     for (const edge of edges) cost += Math.abs(edge.to.y - edge.from.y) / 240
+    for (const marker of markers) cost += Math.abs(marker.to.y - marker.from.y) / 240
     return cost
   }
 
@@ -196,7 +247,7 @@ function placeAroundDependencies(nodes, layers, { width, height, rowStep, margin
   const limit = Math.max(...initial) + extra
   const order = [...nodes].sort((a, b) => (b.parents.length + b.children.length) - (a.parents.length + a.children.length))
   const starts = [() => 0, node => node.level % 2 * 3 * step, node => (layers.length - 1 - node.level) % 3 * 2 * step]
-  const evaluationCost = obstacles.length + edgePairs.length * 7 + edges.length
+  const evaluationCost = obstacles.length + edgePairs.length * 7 + edges.length + markers.length
   const budgetPerStart = Math.max(24, Math.floor(1_000_000 / (starts.length * evaluationCost)))
   let best = initial
   let bestCost = score()

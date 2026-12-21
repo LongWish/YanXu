@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { arrangeTaskPositions, checkDependency, formatDependencyError, orderTaskLayers, taskLayers, withPrerequisites } from '../services/task-network.mjs'
+import { arrangeTaskPositions, checkCanvasLink, checkDependency, formatDependencyError, orderTaskLayers, taskLayers, withPrerequisites } from '../services/task-network.mjs'
 
 const task = (taskId, ...prerequisiteIds) => ({ taskId, prerequisiteIds })
 
@@ -69,6 +69,41 @@ test('preflights dependency edits without mutating the graph', () => {
   assert.match(checkDependency(tasks, 'a', 'c').warning, /预览影响/)
   assert.match(checkDependency(tasks, 'a', 'f').warning, /晚于/)
   assert.deepEqual(tasks[2].prerequisiteIds, ['b'])
+})
+
+test('canvas connections reject cycles that combine prerequisites and markers', () => {
+  const tasks = [
+    { ...task('approved'), title: '已通过', status: 'approved', referenceFromIds: ['noted'] },
+    { ...task('downstream', 'approved'), title: '后续', status: 'ready' },
+    { ...task('draft'), title: '草稿', status: 'draft' },
+    { ...task('noted'), title: '已有标记', status: 'ready' }
+  ]
+  assert.match(checkDependency(tasks, 'downstream', 'approved').error, /形成循环/)
+  const marker = checkCanvasLink(tasks, 'downstream', 'approved')
+  assert.equal(marker.kind, 'reference')
+  assert.equal(marker.error, '工作网络连线形成循环：已通过 → 后续 → 已通过')
+  assert.equal(checkCanvasLink(tasks, 'approved', 'noted').error, '工作网络连线形成循环：已有标记 → 已通过 → 已有标记')
+  assert.match(checkCanvasLink(tasks, 'downstream', 'approved').error, /循环/)
+  assert.equal(checkCanvasLink(tasks, 'noted', 'downstream').kind, 'dependency')
+  assert.match(checkCanvasLink(tasks, 'approved', 'approved').error, /自身/)
+  assert.match(checkCanvasLink(tasks, 'draft', 'approved').error, /发布/)
+  assert.match(checkCanvasLink(tasks, 'noted', 'approved').error, /已经存在/)
+  assert.match(checkCanvasLink(tasks, 'approved', 'downstream').error, /已经存在/)
+  assert.deepEqual(taskLayers(tasks).unresolved, [])
+})
+
+test('arrangement places related markers in sequence while keeping workflow layers and handling a visual loop', () => {
+  const metrics = { width: 204, height: 102, columnStep: 296, rowStep: 146, margin: 28 }
+  const a = { ...task('a'), referenceFromIds: ['c'] }
+  const b = { ...task('b', 'a') }
+  const c = { ...task('c'), referenceFromIds: ['b'] }
+  const layout = arrangeTaskPositions([a, b, c], metrics)
+  assert.ok(layout.a.x < layout.b.x)
+  assert.notEqual(layout.b.x, layout.c.x)
+  assert.deepEqual(taskLayers([a, b, c]).layers, [['a', 'c'], ['b']])
+  assert.deepEqual(a.prerequisiteIds, [])
+  assert.deepEqual(c.prerequisiteIds, [])
+  assert.deepEqual(arrangeTaskPositions([a, b, c], metrics), layout)
 })
 
 test('one-click arrangement keeps dependency layers and separates cards from a long edge', () => {

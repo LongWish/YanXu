@@ -64,36 +64,59 @@ function taskView(project, task, graph, now = Date.now()) {
     reviewerUids,
     reviewerUid: reviewerUids.length === 1 ? reviewerUids[0] : null,
     taskId: _id,
+    referenceFromIds: task.referenceFromIds ?? [],
     status,
     blockingTaskIds: waiting,
     overdue: activeStates.includes(task.status) && task.dueAt < now
   }
 }
 
+function connectionCycle(graph, from, to, includeReferences = false) {
+  const nextInCycle = new Map([[from, null]])
+  const pending = [from]
+  for (const id of pending) {
+    if (id === to) {
+      const cycle = [to]
+      for (let next = nextInCycle.get(to); next !== null; next = nextInCycle.get(next)) cycle.push(next)
+      cycle.push(to)
+      return cycle
+    }
+    const task = graph.get(id)
+    const references = includeReferences ? task?.referenceFromIds ?? [] : []
+    for (const parent of [...(task?.prerequisiteIds ?? []), ...references]) {
+      if (!graph.has(parent) || nextInCycle.has(parent)) continue
+      nextInCycle.set(parent, id)
+      pending.push(parent)
+    }
+  }
+  return null
+}
+
+function ensureNetworkEdge(graph, from, to) {
+  const cycle = connectionCycle(graph, from, to, true)
+  ensure(!cycle, 'GRAPH_CYCLE', '工作网络连线形成循环', { cycle })
+}
+
 function dependencies(ids, graph, taskId) {
+  const existing = new Set(graph.get(taskId)?.prerequisiteIds ?? [])
   for (const id of ids) {
     ensure(id !== taskId, 'DEPENDENCY_CYCLE', '任务不能依赖自身', { cycle: [taskId, taskId] })
     ensure(graph.has(id), 'INVALID_INPUT', '前置任务必须属于同一项目')
-  }
-  if (!taskId) return ids
-
-  const visited = new Set()
-  function pathToTarget(id) {
-    if (id === taskId) return [id]
-    if (visited.has(id)) return null
-    visited.add(id)
-    for (const parent of graph.get(id)?.prerequisiteIds || []) {
-      const path = pathToTarget(parent)
-      if (path) return [id, ...path]
-    }
-    return null
-  }
-  for (const id of ids) {
-    const path = pathToTarget(id)
-    ensure(!path, 'DEPENDENCY_CYCLE', '任务依赖形成循环',
-      path && { cycle: [...path.reverse(), taskId] })
+    const cycle = connectionCycle(graph, id, taskId)
+    ensure(!cycle, 'DEPENDENCY_CYCLE', '任务依赖形成循环', { cycle })
+    if (!existing.has(id)) ensureNetworkEdge(graph, id, taskId)
   }
   return ids
+}
+
+function checkRestoredEdges(graph, task) {
+  graph.set(task._id, task)
+  for (const from of [...task.prerequisiteIds, ...(task.referenceFromIds ?? [])]) {
+    if (graph.has(from)) ensureNetworkEdge(graph, from, task._id)
+  }
+  for (const next of graph.values()) {
+    if (next.referenceFromIds?.includes(task._id)) ensureNetworkEdge(graph, task._id, next._id)
+  }
 }
 
 async function transactionPrerequisites(transaction, ids, graph = new Map()) {
@@ -548,10 +571,11 @@ module.exports = {
         ensure(input.assigneeUid === undefined && input.dueAt === undefined, 'INVALID_INPUT', '请在恢复后通过任务设置编辑')
         if (!draft) checkDeadline(task.dueAt, project)
       }
+      const activeGraph = await graphOf(task.projectId)
+      checkRestoredEdges(activeGraph, task)
       const updated = await patchTask(transaction, task, fields)
       const detachedSuccessorIds = task.detachedSuccessorIds ?? []
       if (reconnect.length) {
-        const activeGraph = await graphOf(task.projectId)
         activeGraph.set(task._id, updated)
         for (const id of reconnect) {
           const next = activeGraph.get(id)
@@ -651,6 +675,32 @@ module.exports = {
       const updated = await patchTask(transaction, task, { status: 'not_started' })
       await notify(transaction, updated, updated.assigneeUid, 'task_assigned', project.revision)
       return taskView(project, await startAutomatically(transaction, project, updated, graph), graph)
+    })
+  },
+
+  async setTaskReference(uid, input) {
+    const fromTaskId = requiredText(input.fromTaskId, '来源任务 ID', 128)
+    const toTaskId = requiredText(input.toTaskId, '目标任务 ID', 128)
+    const { present } = input
+    ensure(typeof present === 'boolean', 'INVALID_INPUT', '标记是否保留需为布尔值')
+    ensure(fromTaskId !== toTaskId, 'INVALID_INPUT', '任务不能关联自身')
+    return taskWrite(uid, { taskId: toTaskId }, async (transaction, _project, target, actor) => {
+      requireManager(actor)
+      const source = await readTask(transaction, fromTaskId, !present)
+      ensure(source.projectId === target.projectId, 'INVALID_INPUT', '关联标记的两个任务必须属于同一项目')
+      const previous = target.referenceFromIds ?? []
+      if (previous.includes(fromTaskId) === present) return { taskId: toTaskId, referenceFromIds: previous }
+      if (present) {
+        ensure(target.status === 'approved', 'REFERENCE_TARGET_CHANGED', '目标任务当前不是已通过，请刷新后重新确认要添加的关系')
+        ensure(source.status !== 'draft', 'INVALID_INPUT', '来源任务发布后才可以添加关联标记')
+        ensure(!target.prerequisiteIds.includes(fromTaskId), 'REFERENCE_EXISTS_AS_DEPENDENCY', '这两个任务已有同方向的前置关系')
+        const graph = await graphOf(target.projectId)
+        graph.set(fromTaskId, source).set(toTaskId, target)
+        ensureNetworkEdge(graph, fromTaskId, toTaskId)
+      }
+      const referenceFromIds = present ? [...previous, fromTaskId] : previous.filter(id => id !== fromTaskId)
+      await transaction.collection('tasks').doc(toTaskId).update({ referenceFromIds })
+      return { taskId: toTaskId, referenceFromIds }
     })
   },
 

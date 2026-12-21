@@ -153,6 +153,120 @@ function task(id, status, prerequisiteIds = [], dueAt = 1000) {
   }
 }
 
+test('project reference writes are idempotent, visible to members and independent of acceptance', async () => {
+  seed()
+  task('target', 'approved')
+  live.tasks.target.currentSubmissionId = 'approved-version'
+  task('source', 'not_started')
+  task('successor', 'not_started', ['target'])
+  task('other', 'approved')
+  const first = { fromTaskId: 'source', toTaskId: 'target', present: true }
+  const writes = await Promise.all([
+    invoke('one', 'setTaskReference', first),
+    invoke('two', 'setTaskReference', { ...first, fromTaskId: 'other' })
+  ])
+  assert.deepEqual(writes.map(result => result.errCode), [0, 0])
+  assert.ok(conflictCount > 0)
+  assert.equal((await invoke('two', 'setTaskReference', first)).errCode, 0)
+  const result = await invoke('worker', 'listProjectTasks', { projectId: 'p' })
+  const target = result.data.items.find(item => item.taskId === 'target')
+  assert.deepEqual(target.referenceFromIds.sort(), ['other', 'source'])
+  assert.deepEqual(target.prerequisiteIds, [])
+  assert.equal(target.status, 'approved')
+  assert.equal(target.currentSubmissionId, 'approved-version')
+  assert.equal(target.version, 1)
+  assert.equal(result.data.items.find(item => item.taskId === 'successor').status, 'ready')
+  assert.deepEqual(live.notifications, {})
+  live.tasks.target.status = 'changes_requested'
+  assert.equal((await invoke('two', 'setTaskReference', first)).errCode, 0)
+  const removal = await invoke('two', 'setTaskReference', { ...first, present: false })
+  assert.deepEqual(removal.data.referenceFromIds, ['other'])
+  assert.equal(live.tasks.target.status, 'changes_requested')
+})
+
+test('project reference writes reject stale, private, cross-project and duplicate prerequisite endpoints', async () => {
+  seed()
+  task('source', 'not_started')
+  task('target', 'pending_review')
+  task('foreign', 'not_started')
+  live.tasks.foreign.projectId = 'other-project'
+  task('draft', 'draft')
+  const input = { fromTaskId: 'source', toTaskId: 'target', present: true }
+  const write = (changes = {}, uid = 'one') => invoke(uid, 'setTaskReference', { ...input, ...changes })
+  assert.equal((await write()).errCode, 'REFERENCE_TARGET_CHANGED')
+  live.tasks.target.status = 'approved'
+  assert.equal((await write({}, 'worker')).errCode, 'FORBIDDEN')
+  assert.equal((await write({ fromTaskId: 'foreign' })).errCode, 'INVALID_INPUT')
+  assert.equal((await write({ fromTaskId: 'target' })).errCode, 'INVALID_INPUT')
+  assert.equal((await write({ fromTaskId: 'draft' })).errCode, 'INVALID_INPUT')
+  assert.equal((await write({ present: 'true' })).errCode, 'INVALID_INPUT')
+  live.tasks.target.prerequisiteIds = ['source']
+  assert.equal((await write()).errCode, 'REFERENCE_EXISTS_AS_DEPENDENCY')
+  assert.equal(live.tasks.target.referenceFromIds, undefined)
+})
+
+test('marker and formal connections share the cycle guard across concurrent saves', async () => {
+  seed()
+  task('A', 'approved')
+  task('B', 'not_started')
+  const marker = { fromTaskId: 'B', toTaskId: 'A', present: true }
+  const plan = { taskId: 'B', version: 1, changes: { prerequisiteIds: ['A'] } }
+  const [a, b] = await Promise.all([
+    invoke('one', 'setTaskReference', marker), invoke('two', 'updateTaskPlan', plan)
+  ])
+  assert.equal([a, b].filter(result => result.errCode === 0).length, 1)
+  const rejected = [a, b].find(result => result.errCode === 'GRAPH_CYCLE')
+  assert.ok(rejected)
+  assert.deepEqual(rejected.data.cycle, a.errCode ? ['A', 'B', 'A'] : ['B', 'A', 'B'])
+  assert.equal(live.projects.p.revision, 1)
+})
+
+test('cycles through markers are rejected during review preview and during task restoration', async () => {
+  seed()
+  for (const id of ['A', 'B', 'C']) task(id, 'approved')
+  const mark = (fromTaskId, toTaskId, present = true) => invoke('one', 'setTaskReference', { fromTaskId, toTaskId, present })
+  assert.equal((await mark('B','A')).errCode, 0)
+  assert.equal((await mark('C','B')).errCode, 0)
+  const cyclic = await mark('A','C')
+  assert.equal(cyclic.errCode, 'GRAPH_CYCLE')
+  assert.deepEqual(cyclic.data.cycle, ['C','B','A','C'])
+  live.tasks.B.currentSubmissionId = 'approved-version'
+  const review = { taskId:'B', action:'update_review_basis', reason:'更新要求', changes:{ prerequisiteIds:['A'] } }
+  assert.equal((await invoke('one', 'previewReviewChange', review)).errCode, 'GRAPH_CYCLE')
+  const preview = (await invoke('one', 'previewTaskRemoval', { taskId:'B' })).data
+  const deleted = (await invoke('one', 'deleteTask', preview)).data
+  assert.equal((await mark('A','C')).errCode, 0)
+  assert.equal((await invoke('one','restoreTask', deleted)).errCode, 'GRAPH_CYCLE')
+  assert.ok(live.tasks.B.deletedAt)
+  assert.equal((await mark('A','C',false)).errCode, 0)
+  assert.equal((await invoke('one','restoreTask', deleted)).errCode, 0)
+  assert.deepEqual(live.tasks.B.referenceFromIds, ['C'])
+})
+
+test('reference markers survive recoverable deletion and are unlinked during permanent cleanup', async () => {
+  seed()
+  task('source', 'not_started')
+  task('target', 'approved')
+  assert.equal((await invoke('one', 'setTaskReference', { fromTaskId: 'source', toTaskId: 'target', present: true })).errCode, 0)
+  const removeSource = async () => {
+    const preview = (await invoke('one', 'previewTaskRemoval', { taskId: 'source' })).data
+    assert.deepEqual(preview.successors, [])
+    return (await invoke('one', 'deleteTask', preview)).data
+  }
+  const deleted = await removeSource()
+  assert.deepEqual(live.tasks.target.referenceFromIds, ['source'])
+  assert.equal((await invoke('one', 'restoreTask', deleted)).errCode, 0)
+  assert.deepEqual(live.tasks.target.referenceFromIds, ['source'])
+  const deletedAgain = await removeSource()
+  live.tasks.source.deletedAt -= 31 * 86400000
+  assert.equal((await invoke('one', 'purgeTask', deletedAgain)).errCode, 0)
+  const { processDeletionJobs } = require(projectPath + 'deletion-jobs')
+  await processDeletionJobs({})
+  assert.equal(live.tasks.source, undefined)
+  assert.deepEqual(live.tasks.target.referenceFromIds, [])
+  assert.equal(live.tasks.target.status, 'approved')
+})
+
 test('concurrent approvals retry and only notify once after the last prerequisite passes', async () => {
   seed()
   for (const id of ['A', 'B']) {

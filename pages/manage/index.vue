@@ -5,7 +5,7 @@
     :actor="actorName" :avatar="avatars[viewerUid]" :manager="manager" :logged-in="!!viewerUid" :can-search="!!project && !busy"
     :busy="busy" :collapsed="sidebarCollapsed" :expanded="expanded" :review-count="myReviews.length"
     @toggle="sidebarCollapsed = !sidebarCollapsed" @create="viewerUid ? editProject(false) : goAccount()" @search="focusTaskSearch"
-    @navigate="tab = $event" @projects="toggleProjectList" @select-project="switchProject" @account="goAccount"
+    @navigate="navigate" @projects="toggleProjectList" @select-project="switchProject" @account="goAccount"
     @join="showPersonalJoin" @password="changePassword" @logout="signOut" />
   <main class="workspace-main">
     <header class="workspace-header">
@@ -182,27 +182,9 @@
             </aside>
           </view>
 
-          <section v-else-if="tab === 'delivery'" class="single-panel">
-            <div class="panel-heading"><h2>{{ manager ? '成果与审核' : '成果记录' }}</h2></div>
-            <div v-if="delivery" :class="{'delivery-layout':manager}">
-              <aside v-if="manager" class="review-queue" aria-label="待我审核">
-                <h3>待我审核 <span>{{ myReviews.length }}</span></h3>
-                <button v-for="item in myReviews" :key="item.taskId" :aria-current="delivery.taskId === item.taskId ? 'true':'false'" @click="openDelivery(item.taskId, item.submission?.submissionId)">
-                  <strong>{{ item.title }}</strong><span><span class="tag" :class="item.status">{{ statusLabels[item.status] }}</span><small>{{ names[item.assigneeUid] }}</small></span>
-                </button>
-                <p v-if="!myReviews.length" class="muted small">当前没有可由你处理的审核。</p>
-              </aside>
-              <section class="delivery-content">
-                <div class="delivery-controls"><span>任务</span>
-                  <workbench-select :options="published" label-key="title" label="选择查看成果的任务"
-                    :model-value="published.indexOf(delivery)" @update:model-value="openDelivery(published[$event].taskId)" />
-                </div>
-                <task-detail :key="delivery.taskId" :id="delivery.taskId" :requested-version="deliveryVersion" :uid="viewerUid" embedded
-                  @open="openTask" @changed="updateTaskViews" />
-              </section>
-            </div>
-            <p v-else class="empty">当前没有可查看的任务。</p>
-          </section>
+          <project-delivery v-else-if="tab === 'delivery'" :key="project.projectId" :manager="manager"
+            :uid="viewerUid" :tasks="published" :reviews="reviews" :member-names="names" :request="deliveryRequest"
+            @open="openTask" @changed="updateTaskViews" />
 
           <view v-else-if="tab === 'members'" class="panel">
             <button v-if="!owner" class="secondary" @click="leave">退出项目</button>
@@ -392,6 +374,7 @@ import WorkbenchSidebar from '@/components/workbench-sidebar/workbench-sidebar.v
 import WorkbenchSelect from '@/components/workbench-select/workbench-select.vue'
 import TaskInspector from '@/components/task-inspector/task-inspector.vue'
 import TaskDetail from '@/components/task-detail/task-detail.vue'
+import ProjectDelivery from '@/components/project-delivery/project-delivery.vue'
 import WorkflowOptions from '@/components/workflow-options/workflow-options.vue'
 import RecheckPolicyOptions from '@/components/recheck-policy-options/recheck-policy-options.vue'
 import PlanGraph from '@/components/plan-graph/plan-graph.vue'
@@ -419,7 +402,7 @@ function valuesBy(items, key, value) {
 }
 
 export default {
-  components: { WorkbenchInvite, WorkbenchLoading, WorkbenchSidebar, WorkbenchSelect, PersonalDesk, TaskInspector, TaskDetail, PlanGraph, MemberAvatar, WorkflowOptions, RecheckPolicyOptions },
+  components: { WorkbenchInvite, WorkbenchLoading, WorkbenchSidebar, WorkbenchSelect, PersonalDesk, TaskInspector, TaskDetail, ProjectDelivery, PlanGraph, MemberAvatar, WorkflowOptions, RecheckPolicyOptions },
   data() {
     return {
       tabs: [
@@ -433,7 +416,7 @@ export default {
       themeIndex: [0,1,2].includes(uni.getStorageSync('yx-theme')) ? uni.getStorageSync('yx-theme') : 0,
       motion: uni.getStorageSync('yx-motion') !== false, light: {}, expanded: true, refreshId: 0,
       activity: [], notificationLabels, unread:false,
-      detailId:'', detailVersion:'', detailBack:'personal', deliveryVersion:'', dependencyNotice:'',
+      detailId:'', detailVersion:'', detailBack:'personal', deliveryRequest:null, dependencyNotice:'',
       preference:workflowSettings(), preferenceReady:false, preferenceLoading:false,
       taskDate:'', onlyMine:false, localOrder:[], checked:[], batchMode:false, batchActionIndex:0,
       batchActions:[{ id:'withdraw_publication', label:'撤回派发' }, { id:'revoke_acceptance', label:'撤回验收' }],
@@ -453,7 +436,6 @@ export default {
     messages() { return this.activity.filter(row => row.projectId === this.project?.projectId && (!this.unread || !row.readAt)) },
     myReviews() { return this.reviews.filter(row => row.canReview) },
     published() { return this.tasks.filter(task => task.status !== 'draft') },
-    delivery() { return this.published.find(row => row.taskId === this.selectedId) || this.published[0] },
     detailBackTitle() { return this.tabs.find(item => item.id === this.detailBack)?.title || '工作台' },
     preferenceIndex() { return Math.max(0, this.workflowPresets.findIndex(item => item.id === this.preference.preset)) },
     batchAction() { return this.batchActions[this.batchActionIndex].id },
@@ -716,10 +698,13 @@ export default {
       this.detailId = ''
       this.detailVersion = ''
     },
+    navigate(tab) {
+      if (tab === 'delivery') this.deliveryRequest = null
+      this.tab = tab
+    },
     openDelivery(taskId, version = '') {
       if (!taskId) return
-      this.selectedId = taskId
-      this.deliveryVersion = version
+      this.deliveryRequest = { taskId, version }
       this.tab = 'delivery'
     },
     updateTaskViews(projectId, remountPersonal = true) {
@@ -808,7 +793,7 @@ export default {
         this.taskPaneOpen = false
         this.taskQuery = ''
         this.taskFilterIndex = 0
-        this.deliveryVersion = ''
+        this.deliveryRequest = null
         this.dependencyNotice = ''
       }, '正在切换项目…')
     },
@@ -953,8 +938,33 @@ export default {
         await this.readProject(this.project.projectId)
       }))
     },
-    connect(from, to) { this.changeDependencies(from, to, true) },
-    disconnect(from, to) { this.changeDependencies(from, to, false) },
+    connect(from, to, kind) {
+      return kind === 'reference' ? this.changeReference(from, to, true) : this.changeDependencies(from, to, true)
+    },
+    disconnect(from, to, kind) {
+      return kind === 'reference' ? this.changeReference(from, to, false) : this.changeDependencies(from, to, false)
+    },
+    changeReference(fromTaskId, toTaskId, present) {
+      if (this.busy || !this.manager) return
+      this.dependencyNotice = ''
+      const projectId = this.project.projectId
+      return this.run(async () => {
+        let reference
+        try {
+          reference = await callProject('setTaskReference', { fromTaskId, toTaskId, present })
+        } catch (error) {
+          this.dependencyNotice = '关联标记保存失败：' + formatDependencyError(error, this.taskNames)
+          if (['REFERENCE_TARGET_CHANGED', 'REFERENCE_EXISTS_AS_DEPENDENCY', 'GRAPH_CYCLE', 'NOT_FOUND'].includes(error.code)) {
+            try { await this.readProject(projectId) } catch (_) { /* Preserve the cloud operation reason. */ }
+          }
+          return
+        }
+        this.tasks = this.tasks.map(task => task.taskId === reference.taskId ? { ...task, referenceFromIds: reference.referenceFromIds } : task)
+        try { await this.readProject(projectId) } catch (_) {
+          this.dependencyNotice = '关联标记已保存，项目列表读取失败时可稍后刷新。'
+        }
+      })
+    },
     changeDependencies(from, to, adding) {
       if (this.busy || !this.manager) return
       this.failure = ''
@@ -975,7 +985,7 @@ export default {
           await this.readProject(projectId)
         } catch (error) {
           this.dependencyNotice = formatDependencyError(error, this.taskNames)
-          if (['VERSION_CONFLICT', 'TASK_LOCKED', 'DEPENDENCY_CYCLE'].includes(error.code)) {
+          if (['VERSION_CONFLICT', 'TASK_LOCKED', 'DEPENDENCY_CYCLE', 'GRAPH_CYCLE'].includes(error.code)) {
             try { await this.readProject(projectId) } catch (_) { /* Preserve the cloud operation's reason. */ }
           }
         }
@@ -1108,9 +1118,10 @@ export default {
         if (dueAt.trim()) input.dueAt = fieldTime(dueAt)
         try { await callProject('restoreTask', input) }
         catch (error) {
+          const deleted = valuesBy(this.deletedTasks, 'taskId', 'title')
+          if (Array.isArray(error.data?.cycle)) throw new Error(formatDependencyError(error, { ...deleted, ...this.taskNames }))
           const taskIds = error.data?.taskIds || (error.data?.taskId ? [error.data.taskId] : [])
           if (!taskIds.length) throw error
-          const deleted = valuesBy(this.deletedTasks, 'taskId', 'title')
           throw new Error(error.message + '：' + taskIds.map(id => this.taskNames[id] || deleted[id] || id).join('、'))
         }
         this.dialog = null

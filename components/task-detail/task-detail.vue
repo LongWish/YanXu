@@ -1,8 +1,11 @@
 <template>
-  <section class="task-detail" :class="{ embedded, 'in-personal': personal }" :aria-busy="busy || uploading">
+  <section class="task-detail" :class="{ embedded, 'in-personal': personal, 'in-delivery': delivery }" :aria-busy="busy || uploading">
     <view class="task-detail-head">
       <view><p class="context">{{ project?.name }}</p><h1>{{ task?.title || '任务详情' }}</h1></view>
-      <button class="btn" :disabled="busy" @click="load">刷新</button>
+      <view class="person-line">
+        <button v-if="delivery && task" class="btn" @click="openTask(id)">查看任务</button>
+        <button class="btn" :disabled="busy" @click="load">刷新</button>
+      </view>
     </view>
     <view v-if="error" class="notice" role="alert">{{ error }}</view>
     <p v-if="busy && !task" class="meta" role="status">正在读取任务…</p>
@@ -10,7 +13,7 @@
       <div class="task-detail-layout"><div class="task-detail-column">
       <view class="detail-card task-summary">
         <view class="row"><text class="section">任务要求</text><text class="pill" :class="[task.status, {late: task.overdue}]">{{ statusLabels[task.status] }}{{ task.overdue ? ' · 逾期' : '' }}</text></view>
-        <view class="pair task-facts">
+        <view v-if="!delivery" class="pair task-facts">
           <view class="metric-card assignee-card">
             <text class="meta">执行人</text>
             <view class="person-line">
@@ -20,8 +23,8 @@
           </view>
           <view class="metric-card"><text class="meta">截止时间</text><text class="entry-title">{{ formatTime(task.dueAt) }}</text></view>
         </view>
-        <text v-if="task.plannedStartAt" class="meta">计划开始 {{ formatTime(task.plannedStartAt) }}</text>
-        <text class="meta">{{ task.startMode === 'automatic' ? '满足条件自动开工' : '手动开工' }} · {{ task.reviewMode === 'executor' ? '执行人确认完成' : '人工审核' }}</text>
+        <text v-if="!delivery && task.plannedStartAt" class="meta">计划开始 {{ formatTime(task.plannedStartAt) }}</text>
+        <text v-if="!delivery" class="meta">{{ task.startMode === 'automatic' ? '满足条件自动开工' : '手动开工' }} · {{ task.reviewMode === 'executor' ? '执行人确认完成' : '人工审核' }}</text>
         <view v-if="task.reviewMode !== 'executor' || task.canReview" class="reviewer-line">
           <text class="label">审核人</text>
           <view class="person-line"><avatar-stack v-if="reviewerList.length" :members="reviewerList" :max="5" :size="22" /><text class="meta">{{ reviewerList.map(m => m.nickname).join('、') || '符合条件的组长或管理员，提交人回避' }}</text></view>
@@ -29,43 +32,63 @@
         <text v-if="task.recheck?.reason" class="notice">复核原因：{{ task.recheck.reason }}</text>
         <text class="label">交付物</text><text class="meta">{{ task.deliverable }}</text>
         <text class="label">验收要求</text><text class="meta">{{ task.acceptanceCriteria }}</text>
-        <template v-if="task.prerequisiteIds.length">
+        <text v-if="delivery && blockingNames.length && activeSubmission" class="notice">等待 {{ blockingNames.join('、') }} 通过</text>
+        <template v-if="!delivery && task.prerequisiteIds.length">
           <text class="label">前置任务</text>
           <button v-for="id in task.prerequisiteIds" :key="id" class="entry" @click="openTask(id)">{{ tasksById[id]?.title || '前置任务' }} · {{ task.blockingTaskIds.includes(id) ? '尚未通过' : (statusLabels[tasksById[id]?.status] || '查看详情') }}</button>
         </template>
-        <text v-if="task.progressNote" class="meta">最近进展 {{ task.progressNote }}</text>
-        <view class="actions" v-if="mine && task.status === 'ready' && task.startMode !== 'automatic'"><button class="btn primary" :disabled="busy" @click="mutate('startTask')">开始任务</button></view>
+        <text v-if="!delivery && task.progressNote" class="meta">最近进展 {{ task.progressNote }}</text>
+        <view class="actions" v-if="!delivery && mine && task.status === 'ready' && task.startMode !== 'automatic'"><button class="btn primary" :disabled="busy" @click="mutate('startTask')">开始任务</button></view>
       </view>
 
-      <view class="detail-card" v-if="canWork">
+      <view class="detail-card" v-if="!delivery && canWork">
+        <text class="section">推进任务</text>
         <view v-if="latestReturn?.reviewComment" class="notice">
           第 {{ latestReturn.versionNo }} 版退回意见：{{ latestReturn.reviewComment }}
         </view>
-        <text class="section">更新进展和成果</text>
-        <text class="label">进展说明</text>
-        <textarea class="field" v-model="progressNote" maxlength="4000" placeholder="记录当前完成情况" />
-        <view class="actions"><button class="btn" :disabled="busy || !progressNote.trim()" @click="mutate('updateTaskProgress', { progressNote })">保存进展</button></view>
-        <template v-if="canSubmit">
-        <text class="label">成果说明</text><textarea class="field" v-model="summary" maxlength="4000" placeholder="说明这版交付的内容" />
-        <text class="label">成果链接{{ requireMaterials ? '' : '（选填）' }}</text><input class="field" v-model="url" maxlength="2048" placeholder="https://…" />
-        <text v-if="task.reviewMode !== 'executor'" class="meta">请确认审核人可以打开此链接。</text>
-        <text class="label">附件{{ requireMaterials ? '（链接或附件至少一项）' : '（选填）' }}</text>
-        <view class="actions"><button class="btn" :disabled="busy || uploading" @click="pickFiles">{{ uploading ? '上传中…' : '＋ 添加附件' }}</button></view>
-        <view v-for="(file, i) in files" :key="file.uploadId" class="attach-row">
-          <text class="meta">{{ file.name }} · {{ formatBytes(file.size) }}</text>
-          <button class="btn" :disabled="busy" @click="files.splice(i, 1)">移除</button>
+        <view class="actions">
+          <button class="btn" :aria-expanded="progressOpen" @click="progressOpen = !progressOpen">记录进展</button>
+          <button v-if="canSubmit" class="btn primary" :aria-expanded="submitOpen" @click="submitOpen = !submitOpen">
+            {{ task.status === 'changes_requested' ? '提交新版本' : '提交成果' }}
+          </button>
         </view>
-        <view class="actions"><button class="btn primary" :disabled="busy || uploading || !summary.trim() || !canSubmitNow" @click="submit">{{ task.reviewMode === 'executor' ? '提交并确认完成' : (task.status === 'changes_requested' ? '提交修订版' : '提交审核') }}</button></view>
+        <template v-if="progressOpen">
+          <text class="label">进展说明</text>
+          <textarea class="field" v-model="progressNote" maxlength="4000" placeholder="记录当前完成情况" />
+          <view class="actions"><button class="btn" :disabled="busy || !progressNote.trim()" @click="saveProgress">保存进展</button></view>
         </template>
-        <p v-else class="notice">等待前置任务通过后可提交成果。已记录的进展会保留。</p>
+        <view v-if="canSubmit && submitOpen" class="submission-form">
+          <text class="label">成果说明</text><textarea class="field" v-model="summary" maxlength="4000" placeholder="说明这版交付的内容" />
+          <text class="label">交付材料</text><p class="meta">{{ requireMaterials ? '文件或链接至少提供一项，也可以两种都交。' : '可以只交成果说明。' }}</p>
+          <text class="label">成果链接</text><input class="wb-input" v-model="url" maxlength="2048" aria-label="成果链接" placeholder="https://…" />
+          <text v-if="task.reviewMode !== 'executor' && url.trim()" class="meta">请确认审核人可以打开此链接。</text>
+          <view v-for="(file, i) in files" :key="file.uploadId" class="attach-row">
+            <text class="meta">{{ file.name }} · {{ formatBytes(file.size) }}</text>
+            <button class="btn" :disabled="busy" @click="files.splice(i, 1)">移除</button>
+          </view>
+          <view class="actions">
+            <button class="btn" :disabled="busy || uploading" @click="pickFiles">{{ uploading ? '上传中…' : '＋ 添加附件' }}</button>
+            <button class="btn primary" :disabled="busy || uploading || !summary.trim() || !canSubmitNow" @click="submit">
+              {{ task.reviewMode === 'executor' ? '提交并确认完成' : (task.status === 'changes_requested' ? '提交修订版' : '提交审核') }}
+            </button>
+          </view>
+        </view>
+        <p v-if="!canSubmit" class="notice">等待 {{ blockingNames.join('、') }} 通过后可提交成果。</p>
       </view>
 
       </div>
       <view class="detail-card task-detail-column">
-        <text class="section">成果版本</text>
-        <view class="meta" v-if="!submissions.length">暂无提交</view>
-        <view v-for="item in orderedSubmissions" :key="item.submissionId" class="detail-card version-card" :class="{ focused: requestedVersion === item.submissionId }">
-          <view class="row"><text class="entry-title">第 {{ item.versionNo }} 版</text><text class="pill">{{ reviewLabels[item.reviewStatus] }}{{ requestedVersion === item.submissionId ? ' · 来自消息' : '' }}</text></view>
+        <view class="row">
+          <text class="section">{{ delivery ? '成果' : '成果版本' }}</text>
+          <button v-if="delivery && submissions.length > 1" class="btn" :aria-expanded="historyOpen" @click="historyOpen = !historyOpen">历史版本</button>
+        </view>
+        <view v-if="delivery && historyOpen" class="version-picker" aria-label="选择成果版本">
+          <button v-for="version in submissions" :key="version.submissionId" class="btn" :aria-pressed="displayedSubmissions[0]?.submissionId === version.submissionId"
+            @click="viewVersion = version.submissionId">第 {{ version.versionNo }} 版 · {{ versionLabel(version) }}</button>
+        </view>
+        <view class="meta" v-if="!submissions.length">这项任务还没有提交成果。</view>
+        <view v-for="item in displayedSubmissions" :key="item.submissionId" class="detail-card version-card" :class="{ focused: requestedVersion === item.submissionId }">
+          <view class="row"><text class="entry-title">第 {{ item.versionNo }} 版</text><text class="pill">{{ versionLabel(item) }}{{ !delivery && requestedVersion === item.submissionId ? ' · 来自消息' : '' }}</text></view>
           <view class="person-line"><member-avatar :src="avatars[item.submittedBy]" :name="people[item.submittedBy]" :size="20" /><text class="meta">{{ people[item.submittedBy] || '项目成员' }} · {{ formatTime(item.submittedAt) }} · 当时截止 {{ formatTime(item.dueAtAtSubmission) }}</text></view>
           <text class="meta">{{ item.summary }}</text>
           <text v-if="item.reviewComment" class="meta">审核意见 {{ item.reviewComment }}</text>
@@ -77,7 +100,7 @@
             </view>
             <text v-else class="meta">附件已移除</text>
             <view v-if="removal?.submissionId === item.submissionId && removal.attachmentId === att.attachmentId" class="detail-card">
-              <input v-model="removal.reason" class="field" maxlength="4000" placeholder="填写移除原因" />
+              <input v-model="removal.reason" class="wb-input" aria-label="移除附件原因" maxlength="4000" placeholder="填写移除原因" />
               <view class="actions">
                 <button class="btn" :disabled="busy" @click="removal = null">取消</button>
                 <button class="btn" :disabled="busy || !removal.reason.trim()" @click="removeAttachment">确认移除</button>
@@ -98,7 +121,7 @@
             <!-- #endif -->
             <button v-if="safeUrl(item.url)" class="btn" @click="copy(item.url)">复制成果链接</button>
           </view>
-          <view v-if="activeSubmission?.submissionId === item.submissionId && item.submittedBy === uid && item.reviewStatus === 'pending'" class="actions">
+          <view v-if="!delivery && activeSubmission?.submissionId === item.submissionId && item.submittedBy === uid && item.reviewStatus === 'pending'" class="actions">
             <button class="btn" :disabled="busy" @click="withdraw(item)">撤回当前提交</button>
           </view>
           <template v-if="activeSubmission?.submissionId === item.submissionId && manager">
@@ -110,9 +133,9 @@
                 <button class="btn" :disabled="busy || !comment.trim()" @click="review('return')">退回修改</button>
               </view>
             </template>
-            <text v-else class="meta">{{ item.submittedBy === uid ? '本人提交需回避审核' : '当前尚不可由你审核，请确认审核名单及前置任务。' }}</text>
+            <text v-else-if="item.completionMode !== 'executor' && (!delivery || !blockingNames.length)" class="meta">{{ reviewerNotice(item) }}</text>
           </template>
-          <view v-if="activeSubmission?.submissionId === item.submissionId && mine && task.canConfirmRecheck" class="actions">
+          <view v-if="!delivery && activeSubmission?.submissionId === item.submissionId && mine && task.canConfirmRecheck" class="actions">
             <button class="btn primary" :disabled="busy" @click="confirmRecheck">确认复核通过</button>
           </view>
         </view>
@@ -134,7 +157,8 @@ export default {
     requestedVersion: { type: String, default: '' },
     uid: { type: String, required: true },
     embedded: Boolean,
-    personal: Boolean
+    personal: Boolean,
+    delivery: Boolean
   },
   emits: ['open', 'changed'],
   data() {
@@ -142,7 +166,7 @@ export default {
       removal: null, project: null, task: null, members: [], projectTasks: [], submissions: [],
       statusLabels, reviewLabels: { pending: '待审核', approved: '已通过', returned: '已退回', withdrawn: '已撤回' },
       busy: false, error: '', progressNote: '', summary: '', url: '', comment: '', submitAttempt: null,
-      files: [], uploading: false
+      files: [], uploading: false, progressOpen: false, submitOpen: false, historyOpen: false, viewVersion: ''
     }
   },
   computed: {
@@ -180,15 +204,37 @@ export default {
         item.reviewStatus === 'returned' && (!latest || item.versionNo > latest.versionNo) ? item : latest, null)
     },
     activeSubmission() { return ['pending_review', 'recheck'].includes(this.task?.status) ? this.submissions.find(item => item.submissionId === this.task.currentSubmissionId) : null },
-    orderedSubmissions() {
+    blockingNames() {
+      return (this.task?.blockingTaskIds ?? []).map(id => '「' + (this.tasksById[id]?.title || '前置任务') + '」')
+    },
+    displayedSubmissions() {
+      if (this.delivery) {
+        const id = this.viewVersion || this.requestedVersion || this.task?.currentSubmissionId
+        const version = this.submissions.find(item => item.submissionId === id) ?? this.submissions[0]
+        return version ? [version] : []
+      }
       if (!this.requestedVersion) return this.submissions
       return [...this.submissions].sort((left, right) => Number(right.submissionId === this.requestedVersion) - Number(left.submissionId === this.requestedVersion))
     }
   },
+  watch: { requestedVersion() { this.viewVersion = '' } },
   mounted() { this.load() },
   beforeUnmount() { this.disposed = true },
   methods: {
     formatTime,
+    versionLabel(item) {
+      if (this.task?.status === 'recheck' && this.activeSubmission?.submissionId === item.submissionId) return '待复核'
+      return this.reviewLabels[item.reviewStatus] || '已提交'
+    },
+    reviewerNotice(item) {
+      if (item.submittedBy === this.uid) return '此版本由你提交，请交由其他审核人处理。'
+      if (this.blockingNames.length) return '等待 ' + this.blockingNames.join('、') + ' 通过后可复核。'
+      if (this.reviewerList.length) return '由 ' + this.reviewerList.map(member => member.nickname).join('、') + ' 审核。'
+      return '当前版本暂不可审核。'
+    },
+    saveProgress() {
+      return this.mutate('updateTaskProgress', { progressNote: this.progressNote }, () => { this.progressOpen = false })
+    },
     roleOf(uid) { return this.memberById[uid]?.role || '' },
     openTask(id) { this.$emit('open', id) },
     copy(url) { uni.setClipboardData({ data: url }) },
@@ -257,7 +303,7 @@ export default {
         this.submitAttempt = { summary, uploadIds, requestId: requestId() }
         if (url) this.submitAttempt.url = url
       }
-      return this.mutate('submitTask', this.submitAttempt, () => { this.summary = ''; this.url = ''; this.files = []; this.submitAttempt = null })
+      return this.mutate('submitTask', this.submitAttempt, () => { this.summary = ''; this.url = ''; this.files = []; this.submitAttempt = null; this.submitOpen = false })
     },
     formatBytes(bytes) {
       if (!Number.isFinite(bytes)) return ''
@@ -368,6 +414,13 @@ export default {
 .label { margin:12px 0 5px; font-size:13px; font-weight:650; color:var(--muted); }
 .task-detail-layout { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; align-items:start; }
 .embedded .task-detail-layout { grid-template-columns:minmax(0,1fr); }
+.in-delivery .task-detail-layout { grid-template-columns:minmax(160px,.75fr) minmax(0,1.25fr); }
+.in-delivery .task-detail-head { margin:0 0 12px; }
+.in-delivery .version-card { border:0; padding:0; background:transparent; }
+.in-delivery .version-picker { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0; }
+.in-delivery .version-picker [aria-pressed="true"] { border-color:var(--accent-line); background:var(--soft); }
+.submission-form { margin-top:12px; padding-top:6px; border-top:1px solid var(--line); }
+@container workbench (max-width:940px) { .in-delivery .task-detail-layout { grid-template-columns:minmax(0,1fr); } }
 .embedded .task-detail-head h1 { font-size:22px; }
 .in-personal .task-detail-head { margin: 0 0 12px; }
 .in-personal .task-detail-layout { display: block; }

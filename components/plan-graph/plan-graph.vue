@@ -1,7 +1,7 @@
 <template>
   <view ref="graph" class="graph-panel" :class="{ tracing, 'has-selected-edge': selectedEdge }">
     <view class="graph-heading">
-      <view class="graph-title"><text class="network-title">工作网络</text><span>{{ tasks.length }} 项任务 · {{ diagram.edges.length }} 条依赖</span></view>
+      <view class="graph-title"><text class="network-title">工作网络</text><span>{{ tasks.length }} 项任务 · {{ diagram.edges.length - diagram.referenceCount }} 条依赖<template v-if="diagram.referenceCount"> · {{ diagram.referenceCount }} 条标记</template></span></view>
       <view class="graph-tools">
         <view class="tool-group">
           <button id="trace" :aria-pressed="tracing" :disabled="!selectedId" @click="tracing = !tracing">追踪依赖</button>
@@ -18,8 +18,8 @@
     <view id="graph-scroll" ref="viewport" @dblclick="onBlank" class="viewport" :class="{panning}" tabindex="0" aria-label="任务画布，拖动空白平移，拖动端口建立依赖">
       <view class="scaled" :style="{ width: Math.ceil(diagram.width * zoom + 192) + 'px', height: Math.ceil(diagram.height * zoom + 144) + 'px' }">
         <view ref="board" class="board" :style="{ width: diagram.width + 'px', height: diagram.height + 'px', transform: 'scale(' + zoom + ')' }">
-          <svg id="edges" role="group" aria-label="依赖连线">
-            <g v-for="edge in diagram.edges" :key="edge.id" class="graph-edge edge" :class="{'edge-waiting':edge.pending, 'on-path':path.has(edge.fromId) && path.has(edge.target.taskId)}"
+          <svg id="edges" role="group" aria-label="前置关系与关联标记">
+            <g v-for="edge in diagram.edges" :key="edge.id" class="graph-edge edge" :class="{'edge-reference':edge.reference, 'edge-waiting':edge.pending, 'on-path':!edge.reference && path.has(edge.fromId) && path.has(edge.target.taskId)}"
               role="button" tabindex="0" :aria-pressed="chosenEdge === edge.id" :aria-label="edge.label" @click.stop="choose(edge)" @keydown.enter.prevent="choose(edge)" @keydown.space.prevent="choose(edge)">
               <path class="edge-stroke" :d="edge.curve" />
               <path class="edge-arrow" :d="edge.arrow" />
@@ -33,8 +33,8 @@
             :style="{ left: node.x + 'px', top: node.y + 'px' }" :data-node="node.task.taskId">
             <button v-if="manager" class="port in inbound"
               :class="{ locked: !canReceive(node.task), connecting: portTarget === node.task.taskId && !connection.error, 'invalid-target': portTarget === node.task.taskId && connection.error }"
-              :data-target="node.task.taskId" :disabled="!editable" :title="canReceive(node.task) ? '接收前置任务' : '任务已开工，前置关系已锁定'"
-              :aria-label="canReceive(node.task) ? '接收前置任务' : '任务已开工，前置关系已锁定'"
+              :data-target="node.task.taskId" :disabled="!editable" :title="inboundLabel(node.task)"
+              :aria-label="inboundLabel(node.task)"
               @pointerenter="hoverPort(node.task.taskId)" @pointerleave="hoverPort('')" @focus="hoverPort(node.task.taskId)" @blur="hoverPort('')" @click.stop="finishPort(node.task.taskId)" />
             <span v-else-if="node.task.prerequisiteIds?.length" class="port in port-readonly" aria-hidden="true"></span>
             <button class="node-body" @click="select(node.task.taskId)" @dblclick.stop="open(node.task.taskId)">
@@ -73,11 +73,11 @@
       </view>
       <view v-if="selectedEdge || portSource" class="edge-selection">
         <span>{{ selectedEdge?.label || connection.warning || (portTarget && !connection.error ? '松手或点击端口即可连接' : '请选择后续任务的左侧端口') }}</span>
-        <button v-if="selectedEdge && editable && canReceive(selectedEdge.target)" class="danger" @click="remove">断开连线</button>
+        <button v-if="selectedEdge && editable && (selectedEdge.reference || canReceive(selectedEdge.target))" class="danger" @click="remove">{{ selectedEdge.reference ? '移除标记' : '断开连线' }}</button>
       </view>
     </view>
     <view class="graph-footer">
-      <view class="graph-legend"><span><i></i> 前置 → 后续</span><span><i class="waiting-line"></i> 前置未通过</span></view>
+      <view class="graph-legend"><span><i></i> 前置 → 后续</span><span><i class="waiting-line"></i> 前置未通过</span><span v-if="diagram.referenceCount"><i class="reference-line"></i> 关联标记</span></view>
       <view class="layout-actions">
         <button class="wb-control is-quiet" :disabled="!undoStack.length" @click="undoLayout">撤销</button>
         <button class="wb-control is-quiet" :disabled="!redoStack.length" @click="redoLayout">重做</button>
@@ -90,7 +90,7 @@
 
 <script>
 import { exampleLayout } from '@/services/example-projects.mjs'
-import { acceptsDependencies, arrangeTaskPositions, checkDependency, orderTaskLayers, taskLayers } from '@/services/task-network.mjs'
+import { acceptsDependencies, arrangeTaskPositions, checkCanvasLink, orderTaskLayers, taskLayers } from '@/services/task-network.mjs'
 import { statusLabels, formatTime } from '@/services/project.js'
 import MemberAvatar from '@/components/member-avatar/member-avatar.vue'
 
@@ -197,6 +197,7 @@ export default {
       for (const reverse of [false,true]) {
         const adjacent = new Map()
         for (const edge of this.diagram.edges) {
+          if (edge.reference) continue
           const [a,b] = reverse ? [edge.target.taskId,edge.fromId] : [edge.fromId,edge.target.taskId]
           if (!adjacent.has(a)) adjacent.set(a, [])
           adjacent.get(a).push(b)
@@ -235,18 +236,24 @@ export default {
         return { task: byId.get(id), ...position }
       }))
       const lookup = new Map(nodes.map(node => [node.task.taskId, node]))
-      const edges = nodes.flatMap(to => (to.task.prerequisiteIds || []).flatMap(fromId => {
-        const from = lookup.get(fromId)
-        if (!from) return []
-        return [{
-          id: JSON.stringify([fromId, to.task.taskId]), fromId, target: to.task,
-          label: from.task.title + ' → ' + to.task.title, pending: from.task.status !== 'approved',
-          arrow: 'M ' + (to.x-4) + ' ' + (to.y+nodeHeight/2) + ' l -8 -4 v 8 Z',
-          curve: curve(from.x + nodeWidth, from.y + nodeHeight / 2, to.x, to.y + nodeHeight / 2)
-        }]
-      }))
+      const edges = nodes.flatMap(to => {
+        const prerequisites = new Set(to.task.prerequisiteIds || [])
+        const incoming = [...new Set([...prerequisites, ...(to.task.referenceFromIds || [])])]
+        return incoming.flatMap(fromId => {
+          const from = lookup.get(fromId)
+          if (!from) return []
+          const reference = !prerequisites.has(fromId)
+          const id = JSON.stringify(reference ? [fromId, to.task.taskId, 'reference'] : [fromId, to.task.taskId])
+          const label = from.task.title + ' → ' + to.task.title + (reference ? ' · 关联标记，仅作记录' : '')
+          return [{
+            id, fromId, target: to.task, label, reference, pending: !reference && from.task.status !== 'approved',
+            arrow: 'M ' + (to.x-4) + ' ' + (to.y+nodeHeight/2) + ' l -8 -4 v 8 Z',
+            curve: curve(from.x + nodeWidth, from.y + nodeHeight / 2, to.x, to.y + nodeHeight / 2)
+          }]
+        })
+      })
       return {
-        nodes, edges,
+        nodes, edges, referenceCount: edges.filter(edge => edge.reference).length,
         width: Math.max(360, ...nodes.map(node => node.x + nodeWidth + inset)),
         height: Math.max(420, ...nodes.map(node => node.y + nodeHeight + inset))
       }
@@ -256,7 +263,7 @@ export default {
       return this.selectedEdge ? [this.selectedEdge.fromId, this.selectedEdge.target.taskId] : []
     },
     connection() {
-      return this.portSource && this.portTarget ? checkDependency(this.tasks, this.portSource, this.portTarget) : {}
+      return this.portSource && this.portTarget ? checkCanvasLink(this.tasks, this.portSource, this.portTarget) : {}
     },
     zoomPercent() { return Math.round(this.zoom * 100) },
     canResetFit() { return this.fitActive && this.zoomPercent < 100 },
@@ -320,6 +327,10 @@ export default {
     },
     shortDate(timestamp) { return Number.isFinite(timestamp) ? formatTime(timestamp).slice(5,10).replace('-', '/') : '未设截止' },
     canReceive: acceptsDependencies,
+    inboundLabel(task) {
+      if (task.status === 'approved') return '添加关联标记'
+      return this.canReceive(task) ? '接收前置任务' : '任务已开工，前置关系已锁定'
+    },
     select(id) {
       if (this.suppressClick) return
       this.clearConnection()
@@ -338,7 +349,7 @@ export default {
       const edge = this.selectedEdge
       if (!edge || !this.editable) return
       this.graphNotice = ''
-      this.$emit('disconnect', edge.fromId, edge.target.taskId)
+      this.$emit('disconnect', edge.fromId, edge.target.taskId, edge.reference ? 'reference' : 'dependency')
     },
     cycleEffect() {
       this.effect = this.nextEffect
@@ -464,10 +475,10 @@ export default {
     },
     submitConnection(from, to) {
       if (!this.editable || !from || !to) return
-      const { error } = checkDependency(this.tasks, from, to)
+      const { error, kind } = checkCanvasLink(this.tasks, from, to)
       if (error) { this.graphNotice = error; return }
       this.clearConnection()
-      this.$emit('connect', from, to)
+      this.$emit('connect', from, to, kind)
     },
     restoreLayout() {
       if (!this.layoutKey) return

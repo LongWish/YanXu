@@ -18,6 +18,7 @@
     "requireDeliveryMaterials": {"bsonType":"bool"},
     "acceptanceCriteria": {"bsonType":"string"},
     "prerequisiteIds": {"bsonType":"array","items":{"bsonType":"string"}},
+    "referenceFromIds": {"bsonType":"array","items":{"bsonType":"string"}},
     "status": {"bsonType":"string","enum":["draft","not_started","in_progress","pending_review","changes_requested","approved","recheck"]},
     "recheck": {"bsonType":["object","null"]},
     "version": {"bsonType":"int","minimum":0},
