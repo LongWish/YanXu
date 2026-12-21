@@ -1055,7 +1055,7 @@
 .yx-final .task-list>* {flex-shrink:0}
 .yx-final .network-title {font:720 15px/1.5 var(--graph-font);white-space:nowrap}
 
-/* 左下角个人账户：悬停/聚焦弹出绿色选项框 */
+/* 左下角个人账户：悬停/聚焦弹出选项框（颜色跟随主题变量） */
 .yx-final .account { position: relative; }
 .yx-final .account-pop {
   position: absolute;
@@ -1066,10 +1066,10 @@
   gap: 5px;
   min-width: 168px;
   padding: 8px;
-  background: linear-gradient(180deg, #ffffff, #e9f5ef);
-  border: 1px solid #c9e1d4;
+  background: linear-gradient(180deg, var(--paper), var(--soft));
+  border: 1px solid var(--accent-border);
   border-radius: 14px;
-  box-shadow: 0 14px 34px #264b3c24, 0 0 0 3px #91c3b12a;
+  box-shadow: 0 14px 34px var(--canvas-float-shadow), 0 0 0 3px var(--tint);
   z-index: 60;
 }
 .yx-final .account:hover .account-pop,
@@ -1077,12 +1077,12 @@
 .yx-final .account-pop .account-item {
   margin: 0;
   padding: 8px 12px;
-  border: 1px solid #c9e1d4;
+  border: 1px solid var(--accent-border);
   border-radius: 10px;
-  background: #ffffff;
-  color: #172622;
+  background: var(--paper);
+  color: var(--ink);
   font-size: 14px;
   font-weight: 560;
   text-align: left;
 }
-.yx-final .account-pop .account-item:hover { background: #d9eddf; }
+.yx-final .account-pop .account-item:hover { background: var(--soft-hover); }

@@ -1127,7 +1127,7 @@ export default {
 .record{border:1px solid var(--line);border-radius:8px;padding:13px;margin-top:9px;background:var(--raised)}
 .record .toolbar{margin-top:6px}
 .scrim{position:fixed;inset:0;z-index:30;display:grid;place-items:center;padding:12px;background:#233e3457}
-.dialog{width:min(530px,100%);max-height:90vh;overflow:auto;padding:20px;background:linear-gradient(180deg,var(--paper),var(--soft));border:1px solid var(--accent-border);box-shadow:0 16px 75px #25382f38,0 0 0 3px var(--tint);border-radius:14px;box-sizing:border-box}
+.dialog{width:min(530px,100%);max-height:90vh;overflow:auto;padding:20px;background:linear-gradient(180deg,var(--paper),var(--soft));border:1px solid var(--accent-border);box-shadow:0 16px 75px var(--canvas-float-shadow),0 0 0 3px var(--tint);border-radius:14px;box-sizing:border-box}
 .dialog .section-title{font-size:19px}
 .dialog-actions{justify-content:flex-end;margin-top:13px}
 .label{display:block;margin:8px 0 4px;font-size:12px;color:var(--muted);font-weight:600}
