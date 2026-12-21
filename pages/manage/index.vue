@@ -34,9 +34,16 @@
         </div>
       </div>
     </div>
-    <div class="sidebar-foot" role="button" tabindex="0" @click="goAccount" @keydown.enter="goAccount">
-      <span class="avatar">{{ actorName[0] }}</span>
-      <div><strong>{{ actorName }}</strong><span>{{ viewerUid ? '我的账户' : '点击登录' }}</span></div>
+    <div class="account">
+      <div class="sidebar-foot" role="button" tabindex="0" @click="goAccount" @keydown.enter="goAccount">
+        <span class="avatar">{{ actorName[0] }}</span>
+        <div><strong>{{ actorName }}</strong><span>{{ viewerUid ? '我的账户' : '点击登录' }}</span></div>
+      </div>
+      <div v-if="viewerUid" class="account-pop" role="menu">
+        <button class="account-item" role="menuitem" :disabled="busy" @click="join">加入项目</button>
+        <button class="account-item" role="menuitem" :disabled="busy" @click="changePassword">修改密码</button>
+        <button class="account-item" role="menuitem" :disabled="busy" @click="signOut">退出登录</button>
+      </div>
     </div>
   </aside>
   <main>
@@ -45,7 +52,6 @@
         <span v-if="project && !['personal','recycle','projects'].includes(tab)" class="role-label">{{ roleLabels[project.role] }}</span>
       </div>
       <div class="workspace-actions">
-        <label class="identity-picker"><span>当前账号</span><picker :range="accountOptions" @change="accountAction">{{ actorName }} ⌄</picker></label>
         <label class="theme-picker"><i></i>
           <picker :range="themes" range-key="name" :value="themeIndex" @change="themeIndex = Number($event.detail.value)">{{ themes[themeIndex].name }} ⌄</picker>
         </label>
@@ -389,6 +395,13 @@
           <picker :range="handoffChoices" range-key="nickname" @change="dialog.assigneeUid = handoffChoices[$event.detail.value].uid"><view class="input">{{ names[dialog.assigneeUid] || '请选择' }}</view></picker>
           <view class="toolbar dialog-actions"><button class="plain primary" :disabled="busy || !dialog.assigneeUid" @click="saveHandoff">确认交接</button></view>
         </template>
+        <template v-else-if="dialog.kind === 'password'">
+          <text v-if="failure" class="error">{{ failure }}</text>
+          <text class="label">旧密码</text><input class="input" type="password" v-model="dialog.oldPassword" maxlength="20" placeholder="请输入旧密码" />
+          <text class="label">新密码</text><input class="input" type="password" v-model="dialog.newPassword" maxlength="20" placeholder="6–20 位" />
+          <text class="label">确认新密码</text><input class="input" type="password" v-model="dialog.newPassword2" maxlength="20" placeholder="再次输入新密码" />
+          <view class="toolbar dialog-actions"><button class="plain primary" :disabled="busy" @click="submitPassword">确认修改</button></view>
+        </template>
       </view>
     </view>
   </view>
@@ -403,6 +416,7 @@ import MemberAvatar from '@/components/member-avatar/member-avatar.vue'
 import AvatarStack from '@/components/member-avatar/avatar-stack.vue'
 import { dateParts, notificationLabels, callProject, listAll, requestId, statusLabels, roleLabels, formatTime, taskUrl, memberDirectory, workflowPresets, workflowSettings } from '@/services/project.js'
 import { formatDependencyError } from '@/services/task-network.mjs'
+import { mutations } from '@/uni_modules/uni-id-pages/common/store.js'
 
 const editablePlan = ['draft', 'waiting', 'ready', 'scheduled']
 const reviewStates = ['pending_review', 'recheck', 'approved']
@@ -436,7 +450,6 @@ export default {
       motion: uni.getStorageSync('yx-motion') !== false, light: {}, expanded: true, refreshId: 0,
       activity: [], notificationLabels, unread:false, versions:[], metrics:{}, versionRequest:0,
       taskDate:'', onlyMine:false, localOrder:[], checked:[], batchMode:false,
-      accountOptions:['我的账户','我的项目','邀请码加入','项目成员','日期与任务','刷新工作台'],
       policies: [{ id: 'preserve', title: '一级 · 保留原通过结果' }, { id: 'automatic', title: '二级 · 受影响成果进入复核' }, { id: 'owner_confirmation', title: '三级 · 组长确认后进入复核' }],
       projects: [], project: null, tasks: [], reviews: [], members: [], formerMembers: [], progress: null, invite: null,
       deletedProjects: [], deletedTasks: [], purgeJob: null,
@@ -540,24 +553,28 @@ export default {
     memberTodo(uid) {
       return ['waiting','scheduled','ready','in_progress','changes_requested'].reduce((sum,state) => sum+this.memberCount(uid,state),0)
     },
-    accountAction(event) {
-      if (this.busy) return
-      if (!this.viewerUid) return this.goAccount()
-      switch (Number(event.detail.value)) {
-        case 0: return this.goAccount()
-        case 1: this.tab = 'projects'; break
-        case 2: return this.join()
-        case 3: this.tab = 'members'; break
-        case 4:
-          this.tab = 'plan'
-          this.taskPaneView = 'list'
-          this.taskPaneOpen = true
-          this.taskDate = dateParts().date
-          this.taskQuery = ''
-          this.taskFilterIndex = 0
-          this.onlyMine = true
-          break
-        case 5: return this.load()
+    changePassword() { if (!this.busy) { this.failure = ''; this.dialog = { kind: 'password', title: '修改密码', oldPassword: '', newPassword: '', newPassword2: '' } } },
+    async signOut() { if (!this.busy) await mutations.logout() },
+    async submitPassword() {
+      const dialog = this.dialog
+      if (!dialog.oldPassword || !dialog.newPassword) { this.failure = '请填写旧密码和新密码'; return }
+      if (dialog.newPassword.length < 6 || dialog.newPassword.length > 20) { this.failure = '新密码需为 6–20 位'; return }
+      if (dialog.newPassword !== dialog.newPassword2) { this.failure = '两次输入的新密码不一致'; return }
+      this.busy = true
+      this.failure = ''
+      try {
+        const uniIdCo = uniCloud.importObject('uni-id-co', { customUI: true })
+        const result = await uniIdCo.updatePwd({ oldPassword: dialog.oldPassword, newPassword: dialog.newPassword })
+        if (result?.errCode !== undefined && result.errCode !== 0) throw new Error(result.errMsg || result.message || '修改密码失败')
+        this.dialog = null
+        uni.showToast({ title: '密码已修改，请重新登录', icon: 'none' })
+        uni.removeStorageSync('uni_id_token')
+        uni.setStorageSync('uni_id_token_expired', 0)
+        setTimeout(() => uni.redirectTo({ url: '/uni_modules/uni-id-pages/pages/login/login-withpwd' }), 700)
+      } catch (error) {
+        this.failure = error.message || '修改密码失败'
+      } finally {
+        this.busy = false
       }
     },
     join() {

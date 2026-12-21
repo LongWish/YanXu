@@ -908,23 +908,6 @@
 .yx-final .identity-picker uni-picker, .yx-final .personal-filter uni-picker { max-width: 170px; padding: 5px 8px; background: var(--paper); border: 1px solid var(--line); border-radius: 7px; color: var(--ink); }
 .yx-final .identity-picker uni-picker { font-weight: 650; }
 
-/* 当前账号 / 主题选择：绿色圆角胶囊 + 绿色圆框弹出面板 */
-.yx-final .identity-picker {
-  padding: 0 4px 0 10px;
-  min-height: 32px;
-  border: 1px solid var(--accent-border);
-  border-radius: 20px;
-  background: var(--soft);
-}
-.yx-final .identity-picker > span { color: var(--accent-strong); font-weight: 600; }
-.yx-final .identity-picker uni-picker {
-  min-width: 116px;
-  padding: 5px 11px;
-  border: 0;
-  border-radius: 16px;
-  background: var(--paper);
-  color: var(--accent-strong);
-}
 /* uni-app picker 弹出层（portal 到 uni-app 根节点，按自带选择器优先级覆盖并固定薄荷绿） */
 .uni-picker-container .uni-picker-custom {
   padding: 8px;
@@ -1071,3 +1054,35 @@
 .yx-final .task-list .list-tools uni-input {grid-column:1/-1}
 .yx-final .task-list>* {flex-shrink:0}
 .yx-final .network-title {font:720 15px/1.5 var(--graph-font);white-space:nowrap}
+
+/* 左下角个人账户：悬停/聚焦弹出绿色选项框 */
+.yx-final .account { position: relative; }
+.yx-final .account-pop {
+  position: absolute;
+  left: 12px;
+  bottom: 100%;
+  display: none;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 168px;
+  padding: 8px;
+  background: linear-gradient(180deg, #ffffff, #e9f5ef);
+  border: 1px solid #c9e1d4;
+  border-radius: 14px;
+  box-shadow: 0 14px 34px #264b3c24, 0 0 0 3px #91c3b12a;
+  z-index: 60;
+}
+.yx-final .account:hover .account-pop,
+.yx-final .account:focus-within .account-pop { display: flex; }
+.yx-final .account-pop .account-item {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid #c9e1d4;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #172622;
+  font-size: 14px;
+  font-weight: 560;
+  text-align: left;
+}
+.yx-final .account-pop .account-item:hover { background: #d9eddf; }
