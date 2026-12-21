@@ -534,6 +534,7 @@ export default {
   onShow() {
     // #ifdef H5
     window.addEventListener('keydown', this.shortcut)
+    this.observePickerPopups()
     // #endif
     const uid = uniCloud.getCurrentUserInfo().uid || ''
     if (this.viewerUid && uid !== this.viewerUid) Object.assign(this.$data, this.$options.data())
@@ -546,6 +547,25 @@ export default {
   onPullDownRefresh() { this.load().finally(() => uni.stopPullDownRefresh()) },
   methods: {
     formatTime,
+    observePickerPopups() {
+      // #ifdef H5
+      if (this.pickerObserver) return
+      const clamp = () => {
+        const pad = 8
+        for (const container of document.querySelectorAll('.uni-picker-container')) {
+          if (getComputedStyle(container).display === 'none') continue
+          const popup = container.querySelector('.uni-picker-custom')
+          if (!popup) continue
+          const rect = popup.getBoundingClientRect()
+          if (rect.right > innerWidth - pad) {
+            popup.style.left = Math.max(pad, rect.left - (rect.right - (innerWidth - pad))) + 'px'
+          }
+        }
+      }
+      this.pickerObserver = new MutationObserver(clamp)
+      this.pickerObserver.observe(document.querySelector('uni-app') || document.body, { attributes: true, attributeFilter: ['style'], subtree: true })
+      // #endif
+    },
     syncTheme() {
       // #ifdef H5
       this.$nextTick(() => {
@@ -623,6 +643,7 @@ export default {
     detach() {
       // #ifdef H5
       window.removeEventListener('keydown', this.shortcut)
+      if (this.pickerObserver) { this.pickerObserver.disconnect(); this.pickerObserver = null }
       // #endif
     },
     shortcut(event) {
