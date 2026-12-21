@@ -16,11 +16,11 @@
       </div>
       <div class="personal-filters">
         <input v-model="search" placeholder="搜索任务或项目" aria-label="搜索个人任务" />
-        <label class="personal-filter">所属项目
-          <picker :range="choices" range-key="name" :value="index" @change="index = Number($event.detail.value)">{{ choices[index]?.name || '全部项目' }} ⌄</picker>
-        </label>
+        <div class="personal-filter"><span>所属项目</span>
+          <workbench-select v-model="index" :options="choices" label-key="name" label="所属项目" />
+        </div>
         <label class="personal-filter">截止日期
-          <picker mode="date" :value="date" @change="date = $event.detail.value">{{ date || '选择日期' }} ⌄</picker>
+          <picker mode="date" :value="date" @change="date = $event.detail.value"><view class="wb-control wb-date-trigger">{{ date || '选择日期' }}<i class="wb-chevron" aria-hidden="true"></i></view></picker>
         </label>
         <button v-if="date || search || index" class="text-button" @click="date = ''; search = ''; index = 0">清除筛选</button>
       </div>
@@ -88,9 +88,11 @@
 </template>
 
 <script>
+import WorkbenchSelect from '@/components/workbench-select/workbench-select.vue'
 import { callProject, listAll, dateParts, formatTime, notificationLabels, roleLabels, statusLabels } from '@/services/project.js'
 
 export default {
+  components: { WorkbenchSelect },
   props: { projects: { type: Array, required: true }, actor: String, uid: { type: String, required: true } },
   emits: ['open', 'join', 'project', 'preferences'],
   data() {

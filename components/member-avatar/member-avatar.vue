@@ -1,5 +1,5 @@
 <template>
-  <view class="member-avatar" :class="roleClass" :style="rootStyle" :aria-label="label">
+  <view class="member-avatar" :class="[roleClass, { themed: tone === 'workbench' }]" :style="rootStyle" :aria-label="label">
     <image v-if="url && !failed" class="img" :src="url" mode="aspectFill" @error="failed = true" />
     <text v-else class="initial">{{ initial }}</text>
   </view>
@@ -14,6 +14,7 @@ export default {
     src: { type: [String, Object], default: '' },
     name: { type: String, default: '' },
     size: { type: Number, default: 32 },
+    tone: { type: String, default: '' },
     role: { type: String, default: '' } // owner | admin | member
   },
   data() {
@@ -29,7 +30,7 @@ export default {
     },
     initial() {
       const name = (this.name || '').trim()
-      return name ? name.slice(0, 1).toUpperCase() : '研'
+      return Array.from(name)[0]?.toLocaleUpperCase() || '研'
     },
     label() {
       return (this.name || '成员') + '的头像'
@@ -47,7 +48,7 @@ export default {
       return {
         width: this.size + 'px',
         height: this.size + 'px',
-        background: this.background,
+        background: this.tone === 'workbench' ? 'var(--soft)' : this.background,
         fontSize: Math.round(this.size * 0.42) + 'px'
       }
     }
@@ -73,6 +74,8 @@ export default {
   line-height: 1;
   vertical-align: middle;
 }
+.themed { border: 1px solid var(--accent-border); }
+.themed .initial { color: var(--accent-strong); }
 .img {
   display: block;
   width: 100%;

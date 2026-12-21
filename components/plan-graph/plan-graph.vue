@@ -25,7 +25,7 @@
         </view>
       </view>
 
-        <button class="graph-button" @click="searchOpen = false">关闭</button>
+        <button class="wb-control is-quiet" @click="searchOpen = false">关闭</button>
       </view>
     <view id="graph-scroll" ref="viewport" @dblclick="onBlank" class="viewport" :class="{panning}" tabindex="0" aria-label="任务画布，拖动空白平移，拖动端口建立依赖">
       <view class="scaled" :style="{ width: Math.ceil(diagram.width * zoom + 192) + 'px', height: Math.ceil(diagram.height * zoom + 144) + 'px' }">
@@ -43,7 +43,12 @@
           <view v-if="alignment.y !== null" class="alignment-guide horizontal" :style="{ top: (alignment.y + nodeHeight / 2) + 'px' }" aria-hidden="true" />
           <view v-for="node in diagram.nodes" :key="node.task.taskId" class="node" :class="[node.task.status, {'on-path':path.has(node.task.taskId), selected: selectedId === node.task.taskId || portSource === node.task.taskId, 'edge-endpoint': edgeEndpoints.includes(node.task.taskId), dragging: draggingId === node.task.taskId, located: locatedId === node.task.taskId}]"
             :style="{ left: node.x + 'px', top: node.y + 'px' }" :data-node="node.task.taskId">
-            <button v-if="editable && (canReceive(node.task) || portSource)" class="port in inbound" :class="{ connecting: portTarget === node.task.taskId && !connection.error, 'invalid-target': portTarget === node.task.taskId && connection.error }" :data-target="node.task.taskId" aria-label="接收前置任务" @pointerenter="hoverPort(node.task.taskId)" @pointerleave="hoverPort('')" @focus="hoverPort(node.task.taskId)" @blur="hoverPort('')" @click.stop="finishPort(node.task.taskId)" />
+            <button v-if="manager" class="port in inbound"
+              :class="{ locked: !canReceive(node.task), connecting: portTarget === node.task.taskId && !connection.error, 'invalid-target': portTarget === node.task.taskId && connection.error }"
+              :data-target="node.task.taskId" :disabled="!editable" :title="canReceive(node.task) ? '接收前置任务' : '任务已开工，前置关系已锁定'"
+              :aria-label="canReceive(node.task) ? '接收前置任务' : '任务已开工，前置关系已锁定'"
+              @pointerenter="hoverPort(node.task.taskId)" @pointerleave="hoverPort('')" @focus="hoverPort(node.task.taskId)" @blur="hoverPort('')" @click.stop="finishPort(node.task.taskId)" />
+            <span v-else-if="node.task.prerequisiteIds?.length" class="port in port-readonly" aria-hidden="true"></span>
             <button class="node-body" @click="select(node.task.taskId)" @dblclick.stop="open(node.task.taskId)">
               <view class="node-top">
                 <text class="tag" :class="node.task.status" :data-state="node.task.status">{{ statusLabels[node.task.status] || node.task.status }}</text>
@@ -51,8 +56,7 @@
               </view>
               <text class="node-title">{{ node.task.title }}</text>
               <view class="person">
-                <span v-if="!avatars[node.task.assigneeUid]" class="node-avatar">{{ names[node.task.assigneeUid]?.[0] || '–' }}</span>
-                <member-avatar v-else :src="avatars[node.task.assigneeUid]" :name="names[node.task.assigneeUid]" :size="17" />
+                <member-avatar v-if="node.task.assigneeUid" :src="avatars[node.task.assigneeUid]" :name="names[node.task.assigneeUid]" :size="17" tone="workbench" />
                 <text class="node-meta">{{ names[node.task.assigneeUid] || '待分配' }}</text>
               </view>
             </button>
@@ -69,9 +73,9 @@
           <output @click="setZoom(1)">{{ Math.round(zoom * 100) }}%</output>
           <button aria-label="放大画布" :disabled="zoom >= 2" @click="setZoom(zoom + .1)">+</button>
         </view>
-        <label class="canvas-effect"><span>浮层</span>
-          <picker :range="effects" range-key="name" :value="effect" @change="changeEffect(Number($event.detail.value))">{{ effects[effect].name }} ⌄</picker>
-        </label>
+        <view class="canvas-effect"><span>浮层</span>
+          <workbench-select :options="effects" label-key="name" label="画布浮层" appearance="compact" :model-value="effect" @update:model-value="changeEffect" />
+        </view>
       </view>
       <button class="minimap" type="button" aria-label="在小地图定位画布" @click="minimapNavigate">
         <b v-for="node in diagram.nodes" :key="node.task.taskId" :class="{current:node.task.taskId === selectedId}" :style="mapRect(96+node.x*zoom,72+node.y*zoom,nodeWidth*zoom,nodeHeight*zoom)"></b>
@@ -88,9 +92,9 @@
     <view class="graph-footer">
       <view class="graph-legend"><span><i></i> 前置 → 后续</span><span><i class="waiting-line"></i> 前置未通过</span></view>
       <view class="layout-actions">
-        <button :disabled="!undoStack.length" @click="undoLayout">撤销</button>
-        <button :disabled="!redoStack.length" @click="redoLayout">重做</button>
-        <button :aria-pressed="snapEnabled" @click="snapEnabled = !snapEnabled">{{ snapEnabled ? '吸附已开启' : '吸附已关闭' }}</button>
+        <button class="wb-control is-quiet" :disabled="!undoStack.length" @click="undoLayout">撤销</button>
+        <button class="wb-control is-quiet" :disabled="!redoStack.length" @click="redoLayout">重做</button>
+        <button class="wb-control is-quiet" :aria-pressed="snapEnabled" @click="snapEnabled = !snapEnabled">{{ snapEnabled ? '吸附已开启' : '吸附已关闭' }}</button>
         <span aria-live="polite">{{ saveLabel }}</span>
       </view>
     </view>
@@ -102,6 +106,7 @@ import { exampleLayout } from '@/services/example-projects.mjs'
 import { acceptsDependencies, arrangeTaskPositions, checkDependency, orderTaskLayers, taskLayers } from '@/services/task-network.mjs'
 import { statusLabels, formatTime } from '@/services/project.js'
 import MemberAvatar from '@/components/member-avatar/member-avatar.vue'
+import WorkbenchSelect from '@/components/workbench-select/workbench-select.vue'
 
 const nodeWidth = 204
 const nodeHeight = 102
@@ -177,7 +182,7 @@ function curve(x,y,toX,toY) {
 }
 
 export default {
-  components: { MemberAvatar },
+  components: { MemberAvatar, WorkbenchSelect },
   props: {
     tasks: { type: Array, required: true },
     names: { type: Object, required: true },
@@ -465,6 +470,10 @@ export default {
     },
     finishPort(to) {
       if (this.suppressClick) return
+      if (!this.portSource && this.tasks.some(task => task.taskId === to && !this.canReceive(task))) {
+        this.graphNotice = '任务已开工，已保存的前置关系仍可查看。'
+        return
+      }
       this.submitConnection(this.portSource, to)
     },
     submitConnection(from, to) {
@@ -706,8 +715,8 @@ export default {
 <style scoped>
 
 .graph-controls{position:absolute;z-index:6;display:flex;gap:8px;left:14px;top:12px}
-.graph-button,.layout-actions button{border:0;background:transparent;color:var(--accent-strong);font-size:12px}
-.layout-actions{display:flex;gap:12px;align-items:center}
+.layout-actions{display:flex;gap:5px;align-items:center}
+.layout-actions .wb-control{min-height:26px;padding:3px 7px;font-size:12px}
 .graph-search{position:relative;flex:1;min-width:130px}
 .graph-search input{height:34px;box-sizing:border-box;padding:0 10px;background:var(--raised);border:1px solid var(--line);border-radius:9px;font-size:12px;color:var(--ink)}
 .graph-search:focus-within input{border-color:var(--accent)}

@@ -5,18 +5,6 @@
 		onLaunch: function() {
 			console.log('App Launch')
 			initUniIdPages()
-			// #ifdef H5
-			// selector picker 弹出层隐藏「取消/完成」后，点选项即确认提交
-			document.addEventListener('click', function (event) {
-				const item = event.target && event.target.closest ? event.target.closest('.uni-picker-item') : null
-				if (!item) return
-				const container = item.closest('.uni-picker-container')
-				if (!container || !container.classList.contains('uni-selector-select')) return
-				if (getComputedStyle(container).display === 'none') return
-				const confirm = container.querySelector('.uni-picker-action-confirm')
-				if (confirm) setTimeout(function () { confirm.click() }, 0)
-			}, false)
-			// #endif
 		},
 		onShow: function() {
 			console.log('App Show')

@@ -2,20 +2,20 @@
   <view class="workflow-options">
     <view v-for="field in fields" :key="field.key">
       <text class="option-label">{{ field.label }}</text>
-      <picker v-if="field.values.length > 1" :range="field.values" range-key="label" :disabled="disabled"
-        :value="Math.max(0, field.values.findIndex(option => option.value === modelValue[field.key]))" @change="change(field, $event)">
-        <view class="option-control">{{ field.values.find(option => option.value === modelValue[field.key])?.label || field.values[0].label }} ⌄</view>
-      </picker>
+      <workbench-select v-if="field.values.length > 1" :options="field.values" label-key="label" :label="field.label" :disabled="disabled"
+        :model-value="Math.max(0, field.values.findIndex(option => option.value === modelValue[field.key]))" @update:model-value="change(field, $event)" />
       <text v-else class="option-control">{{ field.values[0].label }}</text>
     </view>
   </view>
 </template>
 <script>
+import WorkbenchSelect from '@/components/workbench-select/workbench-select.vue'
 const startOptions = [{ value: 'manual', label: '手动开工' }, { value: 'automatic', label: '满足条件自动开工' }]
 const reviewOptions = [{ value: 'manual', label: '人工审核' }, { value: 'executor', label: '执行人确认完成' }]
 const notificationOptions = [{ value: 'standard', label: '站内提醒' }, { value: 'off', label: '关闭提醒' }]
 
 export default {
+  components: { WorkbenchSelect },
   props: {
     modelValue: { type: Object, required: true },
     personal: Boolean,
@@ -34,8 +34,8 @@ export default {
     }
   },
   methods: {
-    change(field, event) {
-      const option = field.values[Number(event.detail.value)]
+    change(field, index) {
+      const option = field.values[index]
       if (option) this.$emit('update:modelValue', { ...this.modelValue, [field.key]: option.value })
     }
   }

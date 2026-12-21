@@ -1,63 +1,22 @@
 <template>
   <view class="yx-final" :data-theme="themes[themeIndex].id" :class="{'motion-paused': !motion}">
   <view class="desktop-shell" :class="{'rail-collapsed':sidebarCollapsed}">
-  <aside class="app-sidebar" id="app-sidebar" aria-label="侧栏">
-    <div class="sidebar-head">
-      <button class="rail-toggle" id="sidebar-toggle" type="button" :aria-expanded="!sidebarCollapsed" @click="sidebarCollapsed = !sidebarCollapsed" aria-controls="sidebar-content" title="切换侧栏" aria-label="切换侧栏"><i class="icon icon-panel" aria-hidden="true"></i></button>
-      <span class="sidebar-wordmark"><i class="brand-mark" aria-hidden="true"></i><span>研序<small>项目协作</small></span></span>
-    </div>
-    <div class="sidebar-content" id="sidebar-content">
-      <div class="sidebar-actions">
-        <button id="new-project" :disabled="busy" @click="viewerUid ? editProject(false) : goAccount()" class="side-item side-create" type="button" title="新建项目" aria-label="新建项目"><i class="icon icon-plus" aria-hidden="true"></i><span>新建项目</span></button>
-        <button id="find-task" :disabled="!project" @click="focusTaskSearch" class="side-item" type="button" title="查找任务" aria-label="查找任务"><i class="icon icon-search" aria-hidden="true"></i><span>查找任务</span><kbd>Ctrl K</kbd></button>
-      </div>
-
-      <nav class="side-nav" aria-label="工作台导航">
-        <template v-for="item in tabs.filter(t => !t.extra)" :key="item.id">
-          <h2 v-if="item.id === 'overview'">项目工作</h2>
-          <h2 v-if="item.id === 'activity'">管理记录</h2>
-          <button class="side-item" :disabled="busy" :class="{selected:tab === item.id}" :title="item.title" :aria-label="item.title" :aria-current="tab === item.id ? 'page' : 'false'" @click="tab = item.id">
-            <i class="icon" :class="'icon-' + item.icon"></i><span>{{ item.id === 'delivery' && !manager ? '成果记录' : item.title }}</span>
-            <b id="sidebar-review-count" v-if="item.id === 'delivery' && myReviews.length">{{ myReviews.length }}</b>
-          </button>
-        </template>
-      </nav>
-      <div class="sidebar-projects">
-        <button class="side-item projects-heading" title="切换项目" :aria-expanded="expanded" @click="toggleProjectList">
-          <i class="icon icon-project"></i><span>切换项目</span><strong>⌄</strong>
-        </button>
-        <div v-if="expanded" class="project-list">
-          <button v-for="item in projects" :key="item.projectId" :title="item.name" :aria-current="tab !== 'personal' && project?.projectId === item.projectId ? 'true' : 'false'" :disabled="busy" @click="switchProject(item.projectId)">
-            <span>{{ item.name }}</span><small>{{ roleLabels[item.role] }}</small>
-          </button>
-          <p v-if="!projects.length" class="muted small">暂无项目</p>
-        </div>
-      </div>
-    </div>
-    <div class="account">
-      <button class="sidebar-foot" type="button" :aria-label="viewerUid ? '我的账户' : '登录'" :aria-current="tab === 'account' ? 'page' : null" @click="goAccount">
-        <span class="avatar">{{ actorName[0] }}</span>
-        <div><strong>{{ actorName }}</strong><span>{{ viewerUid ? '我的账户' : '点击登录' }}</span></div>
-      </button>
-      <div v-if="viewerUid" class="account-pop" role="menu">
-        <button class="account-item" role="menuitem" :disabled="busy" @click="join">加入项目</button>
-        <button class="account-item" role="menuitem" :disabled="busy" @click="changePassword">修改密码</button>
-        <button class="account-item" role="menuitem" :disabled="busy" @click="signOut">退出登录</button>
-      </div>
-    </div>
-  </aside>
+  <workbench-sidebar :items="tabs.filter(item => !item.extra)" :projects="projects" :tab="tab" :project-id="project?.projectId"
+    :actor="actorName" :avatar="avatars[viewerUid]" :manager="manager" :logged-in="!!viewerUid" :can-search="!!project"
+    :busy="busy" :collapsed="sidebarCollapsed" :expanded="expanded" :review-count="myReviews.length"
+    @toggle="sidebarCollapsed = !sidebarCollapsed" @create="viewerUid ? editProject(false) : goAccount()" @search="focusTaskSearch"
+    @navigate="tab = $event" @projects="toggleProjectList" @select-project="switchProject" @account="goAccount"
+    @join="join" @password="changePassword" @logout="signOut" />
   <main class="workspace-main">
     <header class="workspace-header">
       <div class="workspace-location"><span>工作台</span><span>/</span><strong>{{ tabs.find(item => item.id === tab)?.title }}</strong>
         <span v-if="project && !['personal','recycle','projects','account','detail'].includes(tab)" class="role-label">{{ roleLabels[project.role] }}</span>
       </div>
       <div class="workspace-actions">
-        <label class="theme-picker"><i></i>
-          <picker :range="themes" range-key="name" :value="themeIndex" @change="themeIndex = Number($event.detail.value)">{{ themes[themeIndex].name }} ⌄</picker>
-        </label>
-        <button v-if="tab === 'overview'" class="secondary motion-toggle" :aria-pressed="motion" @click="motion = !motion"><i>≋</i> 背景动效</button>
-        <button v-if="project && ['overview','plan','delivery'].includes(tab)" class="secondary" @click="tab = 'members'">项目成员</button>
-        <button v-if="owner && !['personal','projects','recycle','account','detail'].includes(tab)" class="secondary" :disabled="busy" @click="editProject(true)">项目设置</button>
+        <workbench-select v-model="themeIndex" :options="themes" label-key="name" label="视觉主题" appearance="theme" />
+        <button v-if="tab === 'overview'" class="wb-control is-quiet motion-toggle" :aria-pressed="motion" @click="motion = !motion"><i>≋</i> 背景动效</button>
+        <button v-if="project && ['overview','plan','delivery'].includes(tab)" class="wb-control is-quiet" @click="tab = 'members'">项目成员</button>
+        <button v-if="owner && !['personal','projects','recycle','account','detail'].includes(tab)" class="wb-control" :disabled="busy" @click="editProject(true)">项目设置</button>
       </div>
     </header>
         <view v-if="failure && !dialog" class="error" role="alert">{{ failure }}</view>
@@ -65,7 +24,7 @@
         <view v-else-if="!viewerUid" class="panel empty">
           <text class="heading">尚未登录</text>
           <text class="muted">请点击左下角头像登录，登录后即可管理项目。</text>
-          <button class="plain primary" @click="goAccount">去登录</button>
+          <button class="primary" @click="goAccount">去登录</button>
         </view>
         <personal-desk v-else-if="tab === 'personal'" :key="refreshId" :projects="projects" :actor="actorName" :uid="viewerUid"
           @join="join" @open="openTask" @project="switchProject" @preferences="goAccount" />
@@ -74,10 +33,9 @@
           <section class="single-panel account-settings">
             <div class="panel-heading"><h2>新项目默认工作流</h2></div>
             <p class="muted small">创建新项目时预填，可在各项目中单独调整。</p>
-            <label class="label">工作流预设</label>
-            <picker :range="workflowPresets" range-key="title" :value="preferenceIndex" :disabled="preferenceLoading || busy || !preferenceReady" @change="selectPreference">
-              <view class="plain">{{ workflowPresets[preferenceIndex].title }} ⌄</view>
-            </picker>
+            <text class="label">工作流预设</text>
+            <workbench-select :options="workflowPresets" label-key="title" label="工作流预设" :model-value="preferenceIndex"
+              :disabled="preferenceLoading || busy || !preferenceReady" @update:model-value="selectPreference" />
             <workflow-options v-model="preference" project-level :personal="preference.preset === 'personal'" :disabled="preferenceLoading || busy || !preferenceReady" />
             <button v-if="preferenceReady" class="primary" :disabled="busy" @click="savePreference">保存默认工作流</button>
             <button v-else-if="!preferenceLoading" class="secondary" @click="readPreference">重新读取</button>
@@ -107,8 +65,8 @@
         <view v-else-if="!project && tab !== 'recycle'" class="panel empty">
           <text class="heading">还没有项目</text>
           <text class="muted">创建项目后，即可分配任务和编排依赖。</text>
-          <button class="plain primary" @click="editProject(false)">新建项目</button>
-          <button class="plain" @click="join">邀请码加入</button>
+          <button class="primary" @click="editProject(false)">新建项目</button>
+          <button class="wb-control" @click="join">邀请码加入</button>
         </view>
         <template v-else>
 
@@ -173,22 +131,21 @@
               :pane-open="taskPaneOpen" :manager="manager" @toggle="taskPaneOpen = !taskPaneOpen" />
             <view v-if="taskPaneOpen" class="task-pane" aria-label="任务面板">
               <view class="pane-toolbar">
-                <button class="plain" :aria-pressed="taskPaneView === 'list'" @click="taskPaneView = 'list'">任务索引</button>
-                <button class="plain" :aria-pressed="taskPaneView === 'detail'" @click="taskPaneView = 'detail'">当前任务</button>
-                <button class="plain pane-locate" :disabled="!selected" @click="$refs.workGraph?.locate(selected)">定位</button>
+                <button class="wb-control is-quiet" :aria-pressed="taskPaneView === 'list'" @click="taskPaneView = 'list'">任务索引</button>
+                <button class="wb-control is-quiet" :aria-pressed="taskPaneView === 'detail'" @click="taskPaneView = 'detail'">当前任务</button>
+                <button class="wb-control is-quiet pane-locate" :disabled="!selected" @click="$refs.workGraph?.locate(selected)">定位</button>
               </view>
               <view v-if="taskPaneView === 'list'" class="task-list">
                 <view class="list-tools">
                   <input v-model="taskQuery" class="input" placeholder="搜索任务、执行人" aria-label="搜索任务、执行人" />
-                  <picker :range="taskFilters" range-key="label" :value="taskFilterIndex" @change="taskFilterIndex = Number($event.detail.value)"><view class="plain filter-control">{{ taskFilters[taskFilterIndex].label }} ⌄</view></picker>
-                  <picker mode="date" :value="taskDate" @change="taskDate = $event.detail.value"><view class="plain">{{ taskDate || '截止日期' }} ⌄</view></picker>
+                  <workbench-select v-model="taskFilterIndex" :options="taskFilters" label-key="label" label="任务状态" appearance="compact" />
+                  <picker mode="date" :value="taskDate" @change="taskDate = $event.detail.value"><view class="wb-control wb-date-trigger">{{ taskDate || '截止日期' }}<i class="wb-chevron" aria-hidden="true"></i></view></picker>
                   <button class="text-button" @click="taskDate = today()">今日到期</button>
                   <button class="text-button" @click="onlyMine = !onlyMine">{{ onlyMine ? '仅我的任务' : '项目全部' }} ⇄</button>
                   <button v-if="taskDate" class="text-button" @click="taskDate = ''">清除日期</button>
                   <button v-if="manager" class="text-button" @click="batchMode = !batchMode; checked = []">{{ batchMode ? '取消多选' : '多选撤回' }}</button>
-                  <picker v-if="manager && batchMode" :range="batchActions" range-key="label" :value="batchActionIndex" :disabled="busy" @change="batchActionIndex = Number($event.detail.value); checked = []">
-                    <view class="plain filter-control">{{ batchActions[batchActionIndex].label }} ⌄</view>
-                  </picker>
+                  <workbench-select v-if="manager && batchMode" :options="batchActions" label-key="label" label="撤回方式" appearance="compact"
+                    :model-value="batchActionIndex" :disabled="busy" @update:model-value="batchActionIndex = $event; checked = []" />
                 </view>
                 <p v-if="!visibleTasks.length" class="empty">没有匹配的任务。</p>
                 <div v-for="(item,index) in visibleTasks" :key="item.taskId" class="index-entry">
@@ -205,51 +162,10 @@
                 <p v-if="manager && !taskDate && !batchMode" class="small muted">上下移动仅保存在本机。</p>
                 <button v-if="manager && batchMode" class="secondary batch" :disabled="busy || !checked.length" @click="withdrawChecked">逐项预览撤回（{{ checked.length }}）</button>
             </view>
-            <view v-else class="inspector">
-              <template v-if="selected">
-                <view class="between"><text class="section-title">{{ selected.title }}</text><text class="badge">{{ statusLabels[selected.status] || selected.status }}</text></view>
-                <view class="facts">
-                  <text>执行人</text>
-                  <view class="fact-person"><member-avatar :src="avatars[selected.assigneeUid]" :name="names[selected.assigneeUid]" :size="20" :role="roles[selected.assigneeUid]" /><text>{{ names[selected.assigneeUid] || '待分配' }}</text></view>
-                  <text>计划开始</text><text>{{ selected.plannedStartAt ? formatTime(selected.plannedStartAt) : '前置通过后' }}</text>
-                  <text>截止时间</text><text>{{ selected.dueAt ? formatTime(selected.dueAt) : '未设置' }}</text>
-                  <text>开工方式</text><text>{{ selected.startMode === 'automatic' ? '满足条件自动开工' : '执行人手动开工' }}</text>
-                  <text>审核方式</text><text>{{ selected.reviewMode === 'executor' ? '提交即完成' : '人工审核' }}</text>
-                  <template v-if="selected.reviewMode !== 'executor'">
-                    <text>审核人</text>
-                    <view class="fact-reviewers">
-                      <avatar-stack v-if="reviewerMembers(selected).length" :members="reviewerMembers(selected)" :max="4" :size="20" />
-                      <text>{{ reviewerText(selected) }}</text>
-                    </view>
-                  </template>
-                </view>
-                <view class="subsection"><text class="section-title">交付物与验收</text><text class="muted">{{ selected.deliverable || '未设置交付物' }}</text><text class="muted">{{ selected.acceptanceCriteria || '未设置验收要求' }}</text></view>
-                <view class="subsection">
-                  <text class="section-title">前置任务</text>
-                  <button v-for="id in selected.prerequisiteIds" :key="id" class="task-row" @click="selectedId = id">{{ taskNames[id] || '前置任务' }}</button>
-                  <text v-if="!selected.prerequisiteIds?.length" class="hint">无前置任务</text>
-                  <text v-else-if="selected.blockingTaskIds?.length" class="hint">等待通过 · {{ selected.blockingTaskIds.map(id => taskNames[id] || id).join('、') }}</text>
-                </view>
-                <view class="subsection">
-                  <text class="section-title">后续任务</text>
-                  <button v-for="item in following" :key="item.taskId" class="task-row" @click="selectedId = item.taskId">{{ item.title }}</button>
-                  <text v-if="!following.length" class="hint">无后续任务</text>
-                </view>
-                <view class="toolbar task-actions">
-                  <button class="plain" :disabled="busy" @click="openTask(selected.taskId)">任务详情</button>
-                  <template v-if="manager">
-                  <button class="plain" :disabled="busy" @click="editTask(selected)">{{ selected.status === 'approved' ? '推进方式' : '编辑任务' }}</button>
-                  <button v-if="selected.status === 'draft'" class="plain primary" :disabled="busy" @click="publish(selected)">发布任务</button>
-                  <button v-else class="plain primary" @click="openDelivery(selected.taskId)">成果与审核</button>
-                  <button v-if="selected.status === 'approved'" class="plain" :disabled="busy" @click="openRisk(selected, 'revoke_acceptance')">撤回验收</button>
-                  <button v-if="reviewStates.includes(selected.status)" class="plain" :disabled="busy" @click="openRisk(selected, 'update_review_basis')">调整验收依据</button>
-                  <button class="plain" :disabled="busy" @click="removeTask">删除任务</button>
-                  <button v-if="['waiting', 'scheduled', 'ready'].includes(selected.status)" class="plain" :disabled="busy" @click="withdrawPublication">撤回派发</button>
-                  </template>
-                </view>
-              </template>
-              <text v-else class="hint">选中任务查看计划和前置依赖。</text>
-            </view>
+              <task-inspector v-else :selected="selected" :tasks="tasks" :members="directory.byUid" :busy="busy" :manager="manager"
+                @select="selectedId = $event" @detail="openTask" @edit="editTask" @publish="publish" @delivery="openDelivery"
+                @revoke="openRisk($event, 'revoke_acceptance')" @review-basis="openRisk($event, 'update_review_basis')"
+                @remove="removeTask" @withdraw="withdrawPublication" />
             </view>
           </view>
 
@@ -264,7 +180,10 @@
                 <p v-if="!myReviews.length" class="muted small">当前没有可由你处理的审核。</p>
               </aside>
               <section class="delivery-content">
-                <div class="delivery-controls"><label>任务 <picker :range="published" range-key="title" :value="published.indexOf(delivery)" @change="openDelivery(published[$event.detail.value].taskId)">{{ delivery.title }} ⌄</picker></label></div>
+                <div class="delivery-controls"><span>任务</span>
+                  <workbench-select :options="published" label-key="title" label="选择查看成果的任务"
+                    :model-value="published.indexOf(delivery)" @update:model-value="openDelivery(published[$event].taskId)" />
+                </div>
                 <task-detail :key="delivery.taskId" :id="delivery.taskId" :requested-version="deliveryVersion" :uid="viewerUid" embedded
                   @open="openTask" @changed="updateTaskViews" />
               </section>
@@ -274,8 +193,8 @@
 
           <view v-else-if="tab === 'members'" class="panel">
             <button v-if="!owner" class="secondary" @click="leave">退出项目</button>
-            <view class="between"><text class="section-title">项目成员</text><button v-if="owner && !personalProject" class="plain" :disabled="busy" @click="newInvite">生成邀请码</button></view>
-            <view v-if="invite" class="record between"><text selectable>{{ invite.code }} · 有效至 {{ formatTime(invite.expiresAt) }}</text><button class="plain" @click="copyInvite">复制</button></view>
+            <view class="between"><text class="section-title">项目成员</text><button v-if="owner && !personalProject" class="wb-control" :disabled="busy" @click="newInvite">生成邀请码</button></view>
+            <view v-if="invite" class="record between"><text selectable>{{ invite.code }} · 有效至 {{ formatTime(invite.expiresAt) }}</text><button class="wb-control" @click="copyInvite">复制</button></view>
             <view v-for="member in members" :key="member.uid" class="record between member-record">
               <view class="member-id">
                 <member-avatar :src="member.avatar" :name="member.nickname" :size="34" :role="member.role" />
@@ -285,14 +204,14 @@
                 </view>
               </view>
               <view v-if="owner && !personalProject && member.role !== 'owner'" class="toolbar">
-                <button class="plain" :disabled="busy" @click="callMember('setMemberRole', member, { role: member.role === 'admin' ? 'member' : 'admin' })">{{ member.role === 'admin' ? '撤销管理员' : '设为管理员' }}</button>
-                <button class="plain" :disabled="busy" @click="confirmMember('transferProjectOwner', member, '转让组长')">转让组长</button>
-                <button class="plain" :disabled="busy" @click="confirmMember('removeProjectMember', member, '移出项目')">移出项目</button>
+                <button class="wb-control" :disabled="busy" @click="callMember('setMemberRole', member, { role: member.role === 'admin' ? 'member' : 'admin' })">{{ member.role === 'admin' ? '撤销管理员' : '设为管理员' }}</button>
+                <button class="wb-control" :disabled="busy" @click="confirmMember('transferProjectOwner', member, '转让组长')">转让组长</button>
+                <button class="wb-control is-danger" :disabled="busy" @click="confirmMember('removeProjectMember', member, '移出项目')">移出项目</button>
               </view>
             </view>
             <view v-for="member in formerMembers" :key="member.uid" class="record between">
               <view class="fact-person"><member-avatar :src="member.avatar" :name="member.nickname" :size="24" :role="member.role" /><text>{{ member.nickname || '历史成员' }} · {{ member.status === 'removed' ? '已移出' : '已离组' }}</text></view>
-              <button v-if="owner && member.status === 'removed'" class="plain" :disabled="busy" @click="callMember('allowMemberRejoin', member)">允许重新加入</button>
+              <button v-if="owner && member.status === 'removed'" class="wb-control" :disabled="busy" @click="callMember('allowMemberRejoin', member)">允许重新加入</button>
             </view>
           </view>
 
@@ -305,14 +224,14 @@
             <p v-if="!busy && !messages.length" class="empty">暂无通知。</p>
           </view>
           <view v-else-if="tab === 'recycle'" class="single-panel">
-            <view class="between"><text class="section-title">最近删除</text><button class="plain" :disabled="busy" @click="loadRecycle">刷新</button></view>
+            <view class="between"><text class="section-title">最近删除</text><button class="wb-control" :disabled="busy" @click="loadRecycle">刷新</button></view>
             <text class="label">已删除的项目</text>
             <view v-for="item in deletedProjects" :key="item.projectId" class="record between">
               <view><text class="task-name">{{ item.name }}</text><text class="hint">删除于 {{ formatTime(item.deletedAt) }} · 恢复期至 {{ formatTime(item.restoreUntil) }}</text></view>
               <view class="toolbar">
-                <button v-if="!item.purgeJobId && !purgeDue(item)" class="plain" :disabled="busy" @click="restoreProject(item)">恢复</button>
-                <button v-else-if="item.purgeJobId" class="plain" :disabled="busy" @click="readDeletionJob(item.purgeJobId)">清理进度</button>
-                <button v-if="!item.purgeJobId && purgeDue(item)" class="plain" :disabled="busy" @click="confirmPurge('project', item)">永久删除</button>
+                <button v-if="!item.purgeJobId && !purgeDue(item)" class="wb-control" :disabled="busy" @click="restoreProject(item)">恢复</button>
+                <button v-else-if="item.purgeJobId" class="wb-control" :disabled="busy" @click="readDeletionJob(item.purgeJobId)">清理进度</button>
+                <button v-if="!item.purgeJobId && purgeDue(item)" class="wb-control is-danger" :disabled="busy" @click="confirmPurge('project', item)">永久删除</button>
               </view>
             </view>
             <text v-if="!deletedProjects.length" class="hint">没有已删除的项目。</text>
@@ -320,9 +239,9 @@
             <view v-for="item in deletedTasks" :key="item.taskId" class="record between">
               <view><text class="task-name">{{ item.title }}</text><text class="hint">删除于 {{ formatTime(item.deletedAt) }} · 恢复期至 {{ formatTime(item.restoreUntil) }} · 原状态 {{ statusLabels[item.status] || item.status }}</text></view>
               <view class="toolbar">
-                <button v-if="!item.purgeJobId && !purgeDue(item)" class="plain" :disabled="busy" @click="openRestoreTask(item)">恢复</button>
-                <button v-else-if="item.purgeJobId" class="plain" :disabled="busy" @click="readDeletionJob(item.purgeJobId)">清理进度</button>
-                <button v-if="owner && !item.purgeJobId && purgeDue(item)" class="plain" :disabled="busy" @click="confirmPurge('task', item)">永久删除</button>
+                <button v-if="!item.purgeJobId && !purgeDue(item)" class="wb-control" :disabled="busy" @click="openRestoreTask(item)">恢复</button>
+                <button v-else-if="item.purgeJobId" class="wb-control" :disabled="busy" @click="readDeletionJob(item.purgeJobId)">清理进度</button>
+                <button v-if="owner && !item.purgeJobId && purgeDue(item)" class="wb-control is-danger" :disabled="busy" @click="confirmPurge('task', item)">永久删除</button>
               </view>
             </view>
             <text v-if="!deletedTasks.length" class="hint">没有已删除的任务。</text>
@@ -334,7 +253,7 @@
 
     <view v-if="dialog" class="scrim" @click.self="close">
       <view class="dialog" role="dialog" aria-modal="true" :aria-label="dialog.title">
-        <view class="between"><text class="section-title">{{ dialog.title }}</text><button class="plain" :disabled="busy" @click="close">关闭</button></view>
+        <view class="between"><text class="section-title">{{ dialog.title }}</text><button class="wb-control" :disabled="busy" @click="close">关闭</button></view>
         <view v-if="failure" class="error" role="alert">{{ failure }}</view>
         <template v-if="dialog.kind === 'project'">
           <text class="label">项目名称</text><input class="input" v-model="dialog.name" maxlength="100" />
@@ -342,16 +261,16 @@
           <text class="label">项目截止时间（选填，北京时间）</text>
           <input class="input" type="text" v-model="dialog.dueAt" placeholder="YYYY-MM-DD HH:mm" />
           <text class="label">工作流预设</text>
-          <picker :range="availableWorkflows" range-key="title" :value="workflowIndex" :disabled="availableWorkflows.length === 1" @change="selectProjectWorkflow">
-            <view class="input">{{ availableWorkflows[workflowIndex].title }}</view>
-          </picker>
+          <workbench-select :options="availableWorkflows" label-key="title" label="项目工作流预设" :model-value="workflowIndex"
+            :disabled="busy || availableWorkflows.length === 1" @update:model-value="selectProjectWorkflow" />
           <workflow-options v-model="dialog.workflow" project-level :personal="dialog.workflow.preset === 'personal'" :disabled="busy" />
           <text v-if="dialog.id" class="hint">这里设置新任务的默认开工和审核方式。已有任务可单独调整。</text>
           <template v-if="dialog.id">
             <text class="label">复核策略</text>
-            <picker :range="policies" range-key="title" :value="policyIndex" @change="dialog.policy = policies[$event.detail.value].id"><view class="input">{{ policies[policyIndex].title }}</view></picker>
+            <workbench-select :options="policies" label-key="title" label="复核策略" :model-value="policyIndex"
+              :disabled="busy" @update:model-value="dialog.policy = policies[$event].id" />
           </template>
-          <view class="toolbar dialog-actions"><button v-if="dialog.id && owner" class="plain" :disabled="busy" @click="deleteProject">删除项目</button><button class="plain primary" :disabled="busy" @click="saveProject">保存项目</button></view>
+          <view class="toolbar dialog-actions"><button v-if="dialog.id && owner" class="wb-control is-danger" :disabled="busy" @click="deleteProject">删除项目</button><button class="primary" :disabled="busy" @click="saveProject">保存项目</button></view>
         </template>
         <template v-else-if="dialog.kind === 'task'">
           <text class="label">任务标题</text><input class="input" v-model="dialog.name" maxlength="200" :disabled="Boolean(dialog.id && dialog.status !== 'draft')" />
@@ -361,7 +280,8 @@
               <view><text class="label">截止时间</text><input class="input" v-model="dialog.dueAt" placeholder="YYYY-MM-DD HH:mm" /></view>
             </view>
             <text class="label">执行人</text>
-            <picker :range="memberChoices" range-key="nickname" @change="pickAssignee"><view class="input">{{ names[dialog.assigneeUid] || '暂未分配' }}</view></picker>
+            <workbench-select :options="memberChoices" label-key="nickname" label="执行人"
+              :model-value="memberChoices.findIndex(item => item.uid === dialog.assigneeUid)" :disabled="busy" @update:model-value="pickAssignee" />
             <text class="label">交付物</text><textarea class="input" v-model="dialog.deliverable" maxlength="4000" />
             <text class="label">验收要求</text><textarea class="input" v-model="dialog.acceptanceCriteria" maxlength="4000" />
             <text class="label">前置任务</text>
@@ -382,9 +302,9 @@
           <label class="check"><switch :checked="dialog.requireDeliveryMaterials" @change="dialog.requireDeliveryMaterials = $event.detail.value" />必须附交付材料（文件或链接）</label>
           </template>
           <view class="toolbar dialog-actions">
-            <button v-if="!dialog.id" class="plain" :disabled="busy" @click="saveTask(true)">保存草稿</button>
-            <button class="plain primary" :disabled="busy" @click="saveTask(false)">{{ dialog.id ? '保存任务' : '创建并发布' }}</button>
-            <button v-if="owner && dialog.canExtend" class="plain" :disabled="busy" @click="openHandoff(dialog.id)">交接执行人</button>
+            <button v-if="!dialog.id" class="wb-control" :disabled="busy" @click="saveTask(true)">保存草稿</button>
+            <button class="primary" :disabled="busy" @click="saveTask(false)">{{ dialog.id ? '保存任务' : '创建并发布' }}</button>
+            <button v-if="owner && dialog.canExtend" class="wb-control" :disabled="busy" @click="openHandoff(dialog.id)">交接执行人</button>
           </view>
         </template>
         <template v-else-if="dialog.kind === 'risk'">
@@ -406,14 +326,15 @@
             <text v-if="!dialog.preview.canConfirm" class="hint">此变更须由项目组长确认。</text>
           </view>
           <view class="toolbar dialog-actions">
-            <button class="plain" :disabled="busy" @click="previewRisk">预览影响</button>
-            <button v-if="dialog.preview?.canConfirm" class="plain primary" :disabled="busy" @click="confirmRisk">确认变更</button>
+            <button class="wb-control" :disabled="busy" @click="previewRisk">预览影响</button>
+            <button v-if="dialog.preview?.canConfirm" class="primary" :disabled="busy" @click="confirmRisk">确认变更</button>
           </view>
         </template>
         <template v-else-if="dialog.kind === 'handoff'">
           <text class="label">接手成员</text>
-          <picker :range="handoffChoices" range-key="nickname" @change="dialog.assigneeUid = handoffChoices[$event.detail.value].uid"><view class="input">{{ names[dialog.assigneeUid] || '请选择' }}</view></picker>
-          <view class="toolbar dialog-actions"><button class="plain primary" :disabled="busy || !dialog.assigneeUid" @click="saveHandoff">确认交接</button></view>
+          <workbench-select :options="handoffChoices" label-key="nickname" label="接手成员"
+            :model-value="handoffChoices.findIndex(item => item.uid === dialog.assigneeUid)" :disabled="busy" @update:model-value="dialog.assigneeUid = handoffChoices[$event].uid" />
+          <view class="toolbar dialog-actions"><button class="primary" :disabled="busy || !dialog.assigneeUid" @click="saveHandoff">确认交接</button></view>
         </template>
         <template v-else-if="dialog.kind === 'restore-task'">
           <p class="hint">任务会恢复到工作网络。原前置任务须仍可用。</p>
@@ -428,23 +349,23 @@
           <p v-if="dialog.missingLinks" class="hint">另有 {{ dialog.missingLinks }} 条原后续依赖因任务状态或权限无法恢复。</p>
           <template v-if="dialog.adjustable">
             <text class="label">恢复时调整执行人（选填）</text>
-            <picker :range="restoreMemberChoices" range-key="nickname" :disabled="busy" @change="dialog.assigneeUid = restoreMemberChoices[$event.detail.value].uid">
-              <view class="input">{{ names[dialog.assigneeUid] || '沿用原执行人' }} ⌄</view>
-            </picker>
+            <workbench-select :options="restoreMemberChoices" label-key="nickname" label="恢复时调整执行人"
+              :model-value="restoreMemberChoices.findIndex(item => item.uid === dialog.assigneeUid)"
+              :disabled="busy" @update:model-value="dialog.assigneeUid = restoreMemberChoices[$event].uid" />
             <text class="label">恢复时调整截止时间（选填，北京时间）</text>
             <input class="input" v-model="dialog.dueAt" placeholder="YYYY-MM-DD HH:mm" :disabled="busy" />
           </template>
-          <view class="toolbar dialog-actions"><button class="plain primary" :disabled="busy" @click="restoreTask">确认恢复</button></view>
+          <view class="toolbar dialog-actions"><button class="primary" :disabled="busy" @click="restoreTask">确认恢复</button></view>
         </template>
         <template v-else-if="dialog.kind === 'password'">
           <text class="label">旧密码</text><input class="input" type="password" v-model="dialog.oldPassword" maxlength="20" placeholder="请输入旧密码" />
           <text class="label">新密码</text><input class="input" type="password" v-model="dialog.newPassword" maxlength="20" placeholder="6–20 位" />
           <text class="label">确认新密码</text><input class="input" type="password" v-model="dialog.newPassword2" maxlength="20" placeholder="再次输入新密码" />
-          <view class="toolbar dialog-actions"><button class="plain primary" :disabled="busy" @click="submitPassword">确认修改</button></view>
+          <view class="toolbar dialog-actions"><button class="primary" :disabled="busy" @click="submitPassword">确认修改</button></view>
         </template>
         <template v-else-if="dialog.kind === 'invite'">
           <text class="label">邀请码</text><input class="input" v-model="dialog.code" maxlength="64" placeholder="填写邀请码" @confirm="submitInvite" />
-          <view class="toolbar dialog-actions"><button class="plain primary" :disabled="busy" @click="submitInvite">加入项目</button></view>
+          <view class="toolbar dialog-actions"><button class="primary" :disabled="busy" @click="submitInvite">加入项目</button></view>
         </template>
       </view>
     </view>
@@ -453,12 +374,15 @@
 
 <script>
 import '@/styles/workbench.css'
+import '@/styles/workbench-controls.css'
 import PersonalDesk from './personal.vue'
+import WorkbenchSidebar from '@/components/workbench-sidebar/workbench-sidebar.vue'
+import WorkbenchSelect from '@/components/workbench-select/workbench-select.vue'
+import TaskInspector from '@/components/task-inspector/task-inspector.vue'
 import TaskDetail from '@/components/task-detail/task-detail.vue'
 import WorkflowOptions from '@/components/workflow-options/workflow-options.vue'
 import PlanGraph from '@/components/plan-graph/plan-graph.vue'
 import MemberAvatar from '@/components/member-avatar/member-avatar.vue'
-import AvatarStack from '@/components/member-avatar/avatar-stack.vue'
 import { dateParts, notificationLabels, callProject, listAll, requestId, statusLabels, roleLabels, formatTime, memberDirectory, workflowPresets, workflowSettings } from '@/services/project.js'
 import { formatDependencyError } from '@/services/task-network.mjs'
 import { mutations, store } from '@/uni_modules/uni-id-pages/common/store.js'
@@ -482,7 +406,7 @@ function valuesBy(items, key, value) {
 }
 
 export default {
-  components: { PersonalDesk, TaskDetail, PlanGraph, MemberAvatar, AvatarStack, WorkflowOptions },
+  components: { WorkbenchSidebar, WorkbenchSelect, PersonalDesk, TaskInspector, TaskDetail, PlanGraph, MemberAvatar, WorkflowOptions },
   data() {
     return {
       tabs: [
@@ -564,7 +488,6 @@ export default {
     me() { return this.members.find(member => member.uid === this.viewerUid) },
     taskNames() { return valuesBy(this.tasks, 'taskId', 'title') },
     selected() { return this.tasks.find(task => task.taskId === this.selectedId) },
-    following() { return this.tasks.filter(task => task.prerequisiteIds?.includes(this.selectedId)) },
     taskOptions() { return this.tasks.filter(task => task.taskId !== this.dialog?.id) },
     memberChoices() { return [{ uid: '', nickname: '暂未分配' }, ...this.members] },
     reviewerChoices() { return this.members.filter(member => member.uid !== this.dialog?.assigneeUid && ['owner', 'admin'].includes(member.role)) },
@@ -585,7 +508,6 @@ export default {
   onShow() {
     // #ifdef H5
     window.addEventListener('keydown', this.shortcut)
-    this.observePickerPopups()
     // #endif
     const { uid: accountId, tokenExpired } = uniCloud.getCurrentUserInfo()
     const uid = tokenExpired > Date.now() ? accountId || '' : ''
@@ -599,25 +521,6 @@ export default {
   onPullDownRefresh() { this.load().finally(() => uni.stopPullDownRefresh()) },
   methods: {
     formatTime,
-    observePickerPopups() {
-      // #ifdef H5
-      if (this.pickerObserver) return
-      const clamp = () => {
-        const pad = 8
-        for (const container of document.querySelectorAll('.uni-picker-container')) {
-          if (getComputedStyle(container).display === 'none') continue
-          const popup = container.querySelector('.uni-picker-custom')
-          if (!popup) continue
-          const rect = popup.getBoundingClientRect()
-          if (rect.right > innerWidth - pad) {
-            popup.style.left = Math.max(pad, rect.left - (rect.right - (innerWidth - pad))) + 'px'
-          }
-        }
-      }
-      this.pickerObserver = new MutationObserver(clamp)
-      this.pickerObserver.observe(document.querySelector('uni-app') || document.body, { attributes: true, attributeFilter: ['style'], subtree: true })
-      // #endif
-    },
     syncTheme() {
       // #ifdef H5
       this.$nextTick(() => {
@@ -686,7 +589,6 @@ export default {
     detach() {
       // #ifdef H5
       window.removeEventListener('keydown', this.shortcut)
-      if (this.pickerObserver) { this.pickerObserver.disconnect(); this.pickerObserver = null }
       // #endif
     },
     shortcut(event) {
@@ -793,12 +695,6 @@ export default {
       if (projectId === this.project?.projectId) return this.run(() => this.readProject(projectId))
     },
     memberCount(uid, status) { return this.progress?.byAssignee?.find(item => item.uid === uid)?.counts?.[status] || 0 },
-    reviewerText(task) { return (task.reviewerUids || (task.reviewerUid ? [task.reviewerUid] : [])).map(id => this.names[id] || '项目成员').join('、') || '组长或管理员，提交人回避' },
-    reviewerMembers(task) {
-      return (task.reviewerUids || (task.reviewerUid ? [task.reviewerUid] : [])).map(uid => ({
-        uid, nickname: this.names[uid] || '项目成员', avatar: this.avatars[uid], role: this.roles[uid]
-      }))
-    },
     async run(work) {
       if (this.busy) return
       this.busy = true
@@ -841,8 +737,8 @@ export default {
         if (uid === this.viewerUid) this.preferenceLoading = false
       }
     },
-    selectPreference(event) {
-      const preset = this.workflowPresets[Number(event.detail.value)]?.id
+    selectPreference(index) {
+      const preset = this.workflowPresets[index]?.id
       if (preset) this.preference = workflowSettings({ preset })
     },
     savePreference() {
@@ -853,17 +749,17 @@ export default {
       })
     },
     toggleProjectList() {
-      if (this.sidebarCollapsed) {
-        this.sidebarCollapsed = false
-        this.expanded = true
-        return
-      }
       // #ifdef H5
       if (matchMedia('(max-width:760px)').matches) {
         this.tab = 'projects'
         return
       }
       // #endif
+      if (this.sidebarCollapsed) {
+        this.sidebarCollapsed = false
+        this.expanded = true
+        return
+      }
       this.expanded = !this.expanded
     },
     switchProject(projectId) {
@@ -903,8 +799,8 @@ export default {
         catch (error) { this.failure = '成员历史：' + error.message }
       }
     },
-    selectProjectWorkflow(event) {
-      const preset = this.availableWorkflows[Number(event.detail.value)]?.id
+    selectProjectWorkflow(index) {
+      const preset = this.availableWorkflows[index]?.id
       if (preset) this.dialog.workflow = workflowSettings({ preset })
     },
     editProject(editing) {
@@ -970,8 +866,8 @@ export default {
         requestId: requestId()
       }
     },
-    pickAssignee(event) {
-      this.dialog.assigneeUid = this.memberChoices[Number(event.detail.value)].uid
+    pickAssignee(index) {
+      this.dialog.assigneeUid = this.memberChoices[index].uid
       this.dialog.reviewerUids = this.dialog.reviewerUids.filter(uid => uid !== this.dialog.assigneeUid)
     },
     saveTask(draft) {
@@ -1298,34 +1194,19 @@ export default {
 .muted{margin-top:5px}.hint{font-size:12px;margin:4px 0}
 .metric{font-size:12px;color:var(--muted);padding-inline:5px;white-space:nowrap}
 .metric text{font-size:20px;font-weight:740;color:var(--accent-strong)}
-.plain,.task-row{margin:0;font-size:13px;line-height:1.45;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:6px;font-family:inherit}
-.plain{padding:5px 9px;font-weight:650;white-space:nowrap}
-.plain.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
-.plain.light{color:var(--accent)}
-.plain[disabled]{opacity:.48}
-.plain::after,.task-row::after,.rail-button::after{border:0}
 .panel,.task-pane{background:var(--paper);border:1px solid var(--line);border-radius:12px;box-shadow:0 2px 9px #24382c0a}
 .panel{padding:18px}
-.empty .plain{margin-top:12px}
+.empty :is(.wb-control,.primary){margin-top:12px}
 .task-pane{min-width:0;overflow:hidden}
 .pane-toolbar{display:flex;flex-wrap:wrap;gap:5px;padding:9px;border-bottom:1px solid var(--line);background:var(--raised)}
 .pane-toolbar [aria-pressed="true"]{color:var(--accent-strong);background:var(--soft)}
 .pane-locate{margin-left:auto}
 .task-list,.inspector{padding:13px;min-width:0;max-height:65vh;overflow:auto}
 .list-tools{display:flex;flex-direction:column;gap:7px;margin-bottom:10px}
-.filter-control{display:inline-block;cursor:pointer}
 .section-title{font-size:15px;font-weight:740;overflow-wrap:anywhere;color:var(--ink)}
-.task-row{display:flex;align-items:center;gap:9px;width:100%;padding:9px 10px;text-align:left;border-color:transparent;border-radius:7px;white-space:normal;overflow-wrap:anywhere;box-shadow:none}
-.task-row-copy{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:1px}
-.task-row .hint{margin:0}
-.task-row:hover,.plain:hover{border-color:var(--accent-line)}
 .task-name{display:block;font-size:13px;font-weight:700;overflow-wrap:anywhere}
 .badge{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;padding:1px 5px;border-radius:4px;background:var(--state-neutral-bg);color:var(--state-neutral-ink);font-size:11px;font-weight:680}
 .badge::before{content:"";width:4px;height:4px;border-radius:50%;background:currentColor}
-.facts{display:grid;grid-template-columns:72px 1fr;gap:9px;margin:14px 0;font-size:13px;overflow-wrap:anywhere}
-.facts>text:nth-child(odd){color:var(--muted)}
-.subsection{border-top:1px solid var(--line);padding-top:11px;margin-top:12px}
-.task-actions{margin-top:12px}
 .record{border:1px solid var(--line);border-radius:8px;padding:13px;margin-top:9px;background:var(--raised)}
 .record .toolbar{margin-top:6px}
 .scrim{position:fixed;inset:0;z-index:30;display:grid;place-items:center;padding:12px;background:#233e3457}
@@ -1338,28 +1219,17 @@ textarea.input{height:60px;min-height:57px;resize:vertical}
 .split{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .check{display:inline-flex;align-items:center;gap:4px;margin:4px 10px 4px 0;font-size:12px}
 .error{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--danger);background:var(--danger-bg);border:1px solid var(--danger-line);border-radius:5px;padding:7px 8px;margin:8px 0}
-@media(max-width:1000px){
-  .layout{grid-template-columns:166px minmax(0,1fr)}
-  .task-list,.inspector{max-height:none}
+@media(max-width:1000px) {
+  .task-list, .inspector { max-height: none; }
 }
-@media(max-width:690px){
-  .layout,.layout.rail-collapsed{display:block}
-  .rail{position:static;min-height:auto;max-height:none;display:flex;flex-direction:row;align-items:center;flex-wrap:wrap;padding:8px;border-right:0;border-bottom:1px solid var(--border-soft)}
-  .sidebar-head{margin:0}.rail-nav{display:flex;flex-wrap:wrap;gap:4px}.rail-button{width:auto}
-  .rail .rail-section,.rail-projects,.sidebar-foot,.rail-toggle{display:none}
-  .rail .sidebar-head{margin:0}
-  .rail-collapsed .rail-label,.rail-collapsed .wordmark{display:revert}
-  .main{padding:0 9px 16px}.workspace-header{padding:7px 0;gap:5px}
-  .mobile-project-picker{display:block;max-width:135px;color:var(--accent-strong);font-size:12px}
-  .mobile-project-picker .project-switch{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .project-hero{grid-template-columns:minmax(0,1fr);gap:17px}.split{grid-template-columns:1fr}
+@media(max-width:690px) {
+  .split { grid-template-columns: 1fr; }
 }
 /* 头像与协作视觉 */
 .mast-user{display:flex;align-items:center;gap:8px;color:var(--ink);font-size:12px;font-weight:600;cursor:pointer}
-.sidebar-foot:hover{background:var(--soft);border-radius:8px}
 .mast-user-name{max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.fact-person,.fact-reviewers{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap}
-.fact-person text,.fact-reviewers text{overflow-wrap:anywhere}
+.fact-person{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap}
+.fact-person text{overflow-wrap:anywhere}
 .member-id{display:flex;align-items:center;gap:11px;min-width:0}
 .member-copy{min-width:0;display:flex;flex-direction:column;gap:3px}
 .member-copy .row{justify-content:flex-start}
@@ -1376,11 +1246,4 @@ textarea.input{height:60px;min-height:57px;resize:vertical}
 .badge.role.owner{background:var(--state-wait-bg);color:var(--state-wait-ink)}
 .badge.role.admin{background:var(--state-review-bg);color:var(--state-review-ink)}
 
-/* 任务行选中态与状态描边 */
-.task-row.active{background:var(--soft);color:var(--accent-strong)}
-.task-row.approved{border-left:3px solid var(--state-pass-ink)}
-.task-row.in_progress{border-left:3px solid var(--state-active-ink)}
-.task-row.waiting,.task-row.scheduled{border-left:3px solid var(--state-wait-ink)}
-.task-row.pending_review,.task-row.recheck,.task-row.changes_requested{border-left:3px solid var(--state-review-ink)}
-.task-row.draft{border-left:3px solid var(--state-neutral-ink)}
 </style>
