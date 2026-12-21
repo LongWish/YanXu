@@ -2,7 +2,7 @@
 	"pages": [ //pages数组中第一项表示应用启动页
 		{
 			"path": "pages/manage/index",
-			"style": { "navigationBarTitleText": "研序 · 项目协作", "enablePullDownRefresh": true }
+			"style": { "navigationStyle": "custom", "navigationBarTitleText": "研序 · 项目协作", "enablePullDownRefresh": true }
 		},
 		{
 			"path": "pages/account/index",

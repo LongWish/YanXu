@@ -1,15 +1,21 @@
 <template>
-  <view ref="graph" class="graph">
+  <view ref="graph" class="graph-panel" :class="{tracing}">
     <view class="graph-heading">
-      <view><text class="graph-title">工作网络</text><text class="graph-tip save-status" :class="{warning: saveStatus === 'error'}" aria-live="polite">{{ saveLabel }}</text></view>
-      <view class="tools">
-        <button class="graph-button" :disabled="!undoStack.length" @click="undoLayout">撤销</button>
-        <button class="graph-button" :disabled="!redoStack.length" @click="redoLayout">重做</button>
-        <button class="graph-button strong" :disabled="!tasks.length" @click="organize">整理布局</button>
-        <slot name="actions" />
+      <view class="graph-title"><text class="network-title">工作网络</text><span>{{ tasks.length }} 项任务 · {{ diagram.edges.length }} 条依赖</span></view>
+      <view class="graph-tools">
+        <view class="tool-group">
+          <button id="trace" :aria-pressed="tracing" :disabled="!selectedId" @click="tracing = !tracing">追踪依赖</button>
+          <button :disabled="!tasks.length" @click="organize">整理布局</button>
+          <button id="toggle-details" :aria-expanded="paneOpen" @click="$emit('toggle')">任务面板</button>
+        </view>
+        <button v-if="manager" id="new-task" class="primary" :disabled="!editable" @click="$emit('create')">＋ 新建任务</button>
       </view>
     </view>
-    <view class="graph-controls">
+    <view class="graph-stage" :data-effect="effects[effect].id">
+      <view class="graph-art" aria-hidden="true">
+        <i class="graph-haze"></i><view class="graph-contours"><i></i><i></i><i></i></view>
+      </view>
+      <view v-show="searchOpen" class="graph-controls">
       <view class="graph-search">
         <input v-model="query" placeholder="搜索任务" aria-label="搜索任务" @focus="searchOpen = true" @input="searchOpen = true"
           />
@@ -18,54 +24,73 @@
           <text v-if="!matches.length" class="graph-no-result">没有匹配的任务</text>
         </view>
       </view>
-      <button class="graph-button snap-switch" :aria-pressed="snapEnabled" @click="snapEnabled = !snapEnabled">{{ snapEnabled ? '吸附已开启' : '吸附已关闭' }}</button>
-    </view>
-    <view class="graph-stage">
-    <view ref="viewport" class="viewport" :class="{panning}" tabindex="0" aria-label="任务画布，拖动空白平移，拖动端口建立依赖">
+
+        <button class="graph-button" @click="searchOpen = false">关闭</button>
+      </view>
+    <view id="graph-scroll" ref="viewport" @dblclick="onBlank" class="viewport" :class="{panning}" tabindex="0" aria-label="任务画布，拖动空白平移，拖动端口建立依赖">
       <view class="scaled" :style="{ width: Math.ceil(diagram.width * zoom + 192) + 'px', height: Math.ceil(diagram.height * zoom + 144) + 'px' }">
         <view ref="board" class="board" :style="{ width: diagram.width + 'px', height: diagram.height + 'px', transform: 'scale(' + zoom + ')' }">
-          <button v-for="edge in diagram.edges" :key="edge.id" class="edge" :class="{pending: edge.pending, chosen: chosenEdge === edge.id, related: selectedId === edge.fromId || selectedId === edge.target.taskId}"
-            :style="edge.style" :aria-label="edge.label" @click="choose(edge)">
-            <view class="stroke" />
-          </button>
-          <view v-if="previewStyle" class="edge ghost" :style="previewStyle"><view class="stroke" /></view>
+          <svg id="edges" role="group" aria-label="依赖连线">
+            <g v-for="edge in diagram.edges" :key="edge.id" class="graph-edge edge" :class="{'edge-waiting':edge.pending, 'on-path':path.has(edge.fromId) && path.has(edge.target.taskId)}"
+              role="button" tabindex="0" :aria-pressed="chosenEdge === edge.id" :aria-label="edge.label" @click="choose(edge)" @keydown.enter="choose(edge)">
+              <path class="edge-stroke" :d="edge.curve" />
+              <path class="edge-arrow" :d="edge.arrow" />
+              <path class="edge-hit" :d="edge.curve" pointer-events="stroke" />
+            </g>
+            <path id="edge-preview" :d="previewStyle" />
+          </svg>
           <view v-if="alignment.x !== null" class="alignment-guide vertical" :style="{ left: (alignment.x + nodeWidth / 2) + 'px' }" aria-hidden="true" />
           <view v-if="alignment.y !== null" class="alignment-guide horizontal" :style="{ top: (alignment.y + nodeHeight / 2) + 'px' }" aria-hidden="true" />
-          <view v-for="node in diagram.nodes" :key="node.task.taskId" class="node" :class="{active: selectedId === node.task.taskId || portSource === node.task.taskId, dragging: draggingId === node.task.taskId, located: locatedId === node.task.taskId}"
+          <view v-for="node in diagram.nodes" :key="node.task.taskId" class="node" :class="[node.task.status, {'on-path':path.has(node.task.taskId), selected: selectedId === node.task.taskId || portSource === node.task.taskId, dragging: draggingId === node.task.taskId, located: locatedId === node.task.taskId}]"
             :style="{ left: node.x + 'px', top: node.y + 'px' }" :data-node="node.task.taskId">
-            <button v-if="editable && canReceive(node.task)" class="port inbound" :data-target="node.task.taskId" aria-label="接收前置任务" @click.stop="finishPort(node.task.taskId)" />
+            <button v-if="editable && canReceive(node.task)" class="port in inbound" :data-target="node.task.taskId" aria-label="接收前置任务" @click.stop="finishPort(node.task.taskId)" />
             <button class="node-body" @click="select(node.task.taskId)" @dblclick="$emit('open', node.task.taskId)">
               <view class="node-top">
-                <text class="state" :data-state="node.task.status">{{ statusLabels[node.task.status] || node.task.status }}</text>
-                <text class="node-date">{{ shortDate(node.task.dueAt) }}</text>
+                <text class="tag" :class="node.task.status" :data-state="node.task.status">{{ statusLabels[node.task.status] || node.task.status }}</text>
+                <text class="node-date">{{ node.task.overdue ? '逾期 · ' : '' }}{{ shortDate(node.task.dueAt) }}</text>
               </view>
               <text class="node-title">{{ node.task.title }}</text>
-              <view class="node-owner">
-                <member-avatar :src="avatars[node.task.assigneeUid]" :name="names[node.task.assigneeUid]" :size="17" />
+              <view class="person">
+                <span v-if="!avatars[node.task.assigneeUid]" class="node-avatar">{{ names[node.task.assigneeUid]?.[0] || '–' }}</span>
+                <member-avatar v-else :src="avatars[node.task.assigneeUid]" :name="names[node.task.assigneeUid]" :size="17" />
                 <text class="node-meta">{{ names[node.task.assigneeUid] || '待分配' }}</text>
               </view>
             </button>
-            <button v-if="editable" class="port outbound" :aria-label="'从 ' + node.task.title + ' 添加依赖'" @click.stop="selectPort(node.task.taskId)" />
+            <button v-if="editable" class="port out outbound" :aria-label="'从 ' + node.task.title + ' 添加依赖'" @click.stop="selectPort(node.task.taskId)" />
           </view>
           <text v-if="!tasks.length" class="empty">新建任务后，节点会出现在画布上。</text>
         </view>
       </view>
     </view>
-      <view class="zoom-tools">
-        <button class="graph-button zoom-step" aria-label="缩小" :disabled="zoom <= 0.35" @click="setZoom(zoom - 0.15)">−</button>
-        <button class="graph-button zoom-value" aria-label="重置缩放为 100%" @click="setZoom(1)">{{ Math.round(zoom * 100) }}%</button>
-        <button class="graph-button zoom-step" aria-label="放大" :disabled="zoom >= 2" @click="setZoom(zoom + 0.15)">＋</button>
-        <button class="graph-button" :disabled="!tasks.length" @click="fit">适应画布</button>
+      <view class="canvas-dock">
+        <button id="fit" @click="fit">适应画布</button>
+        <view class="zoom-tools">
+          <button aria-label="缩小画布" :disabled="zoom <= .35" @click="setZoom(zoom - .1)">−</button>
+          <output @click="setZoom(1)">{{ Math.round(zoom * 100) }}%</output>
+          <button aria-label="放大画布" :disabled="zoom >= 2" @click="setZoom(zoom + .1)">+</button>
+        </view>
+        <label class="canvas-effect"><span>浮层</span>
+          <picker :range="effects" range-key="name" :value="effect" @change="effect = Number($event.detail.value)">{{ effects[effect].name }} ⌄</picker>
+        </label>
+      </view>
+      <view class="minimap" aria-hidden="true">
+        <b v-for="node in diagram.nodes" :key="node.task.taskId" :class="{current:node.task.taskId === selectedId}" :style="mapRect(96+node.x*zoom,72+node.y*zoom,nodeWidth*zoom,nodeHeight*zoom)"></b>
+        <i :style="mapRect(frame.x,frame.y,frame.width,frame.height)"></i>
+      </view>
+      <view v-if="selectedEdge || portSource" class="edge-selection">
+        <span>{{ selectedEdge?.label || '请选择后续任务的左侧端口' }}</span>
+        <button v-if="selectedEdge && editable && canReceive(selectedEdge.target)" class="danger" @click="remove">断开连线</button>
       </view>
     </view>
-    <view v-if="portSource || selectedEdge" class="graph-footer">
-      <text v-if="portSource">请选择后续任务的左侧端口</text>
-      <template v-if="selectedEdge">
-        <text>{{ selectedEdge.label }}</text>
-        <button v-if="editable && canReceive(selectedEdge.target)" class="graph-button" @click="remove">断开连线</button>
-      </template>
+    <view class="graph-footer">
+      <view class="graph-legend"><span><i></i> 前置 → 后续</span><span><i class="waiting-line"></i> 前置未通过</span></view>
+      <view class="layout-actions">
+        <button :disabled="!undoStack.length" @click="undoLayout">撤销</button>
+        <button :disabled="!redoStack.length" @click="redoLayout">重做</button>
+        <button :aria-pressed="snapEnabled" @click="snapEnabled = !snapEnabled">{{ snapEnabled ? '吸附已开启' : '吸附已关闭' }}</button>
+        <span aria-live="polite">{{ saveLabel }}</span>
+      </view>
     </view>
-    <view class="graph-legend"><text>前置 → 后续</text><text>虚线 · 前置未通过</text><text>拖动空白处平移</text></view>
   </view>
 </template>
 
@@ -142,12 +167,9 @@ function arrangeAround(id, position, neighbors) {
   return positions
 }
 
-function line(x, y, endX, endY) {
-  return {
-    left: x + 'px', top: y + 'px',
-    width: Math.hypot(endX - x, endY - y) + 'px',
-    transform: 'rotate(' + Math.atan2(endY - y, endX - x) + 'rad)'
-  }
+function curve(x,y,toX,toY) {
+  const bend = Math.max(29, Math.abs(toX-x)*.48)
+  return `M ${x} ${y} C ${x+bend} ${y} ${toX-bend} ${toY} ${toX-5} ${toY}`
 }
 
 export default {
@@ -158,18 +180,40 @@ export default {
     avatars: { type: Object, default: () => ({}) },
     layoutKey: { type: String, default: '' },
     selectedId: { type: String, default: '' },
+    manager: Boolean, paneOpen: Boolean,
     editable: { type: Boolean, default: false }
   },
-  emits: ['select', 'open', 'connect', 'disconnect'],
+  emits: ['toggle','create','select', 'open', 'connect', 'disconnect'],
   data() {
     return {
       statusLabels, nodeWidth, nodeHeight, positions: {}, alignment: { x: null, y: null },
+      tracing:false, frame:{x:0,y:0,width:0,height:0},
+      effect: 0, effects:[{id:'motion',name:'动态'},{id:'still',name:'静态'},{id:'off',name:'关闭'}],
       zoom: 1, chosenEdge: '', portSource: '', pointer: null, stopDrag: null, suppressClick: false,
       draggingId: '', layoutTarget: null, layoutFrame: 0, undoStack: [], redoStack: [],
       query: '', searchOpen: false, locatedId: '', snapEnabled: true, panning: false, saveStatus: 'auto'
     }
   },
   computed: {
+    path() {
+      const ids = new Set([this.selectedId])
+      if (!this.tracing) return ids
+      for (const reverse of [false,true]) {
+        const adjacent = new Map()
+        for (const edge of this.diagram.edges) {
+          const [a,b] = reverse ? [edge.target.taskId,edge.fromId] : [edge.fromId,edge.target.taskId]
+          if (!adjacent.has(a)) adjacent.set(a, [])
+          adjacent.get(a).push(b)
+        }
+        const queue = [this.selectedId]
+        for (const id of queue) {
+          for (const next of adjacent.get(id) || []) {
+            if (!ids.has(next)) { ids.add(next); queue.push(next) }
+          }
+        }
+      }
+      return ids
+    },
     matches() {
       const query = this.query.trim().toLocaleLowerCase()
       return query ? this.tasks.filter(task => task.title.toLocaleLowerCase().includes(query)).slice(0, 8) : []
@@ -205,7 +249,8 @@ export default {
         return [{
           id: JSON.stringify([fromId, to.task.taskId]), fromId, target: to.task,
           label: from.task.title + ' → ' + to.task.title, pending: from.task.status !== 'approved',
-          style: line(from.x + nodeWidth, from.y + nodeHeight / 2, to.x, to.y + nodeHeight / 2)
+          arrow: 'M ' + (to.x-4) + ' ' + (to.y+nodeHeight/2) + ' l -8 -4 v 8 Z',
+          curve: curve(from.x + nodeWidth, from.y + nodeHeight / 2, to.x, to.y + nodeHeight / 2)
         }]
       }))
       return {
@@ -215,11 +260,21 @@ export default {
       }
     },
     selectedEdge() { return this.diagram.edges.find(edge => edge.id === this.chosenEdge) },
-    previewStyle() { return this.pointer && line(...this.pointer) }
+    previewStyle() { return this.pointer && curve(...this.pointer) }
   },
   mounted() {
     // #ifdef H5
     this.restoreLayout()
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) this.effect = 1
+    const viewport = this.element('viewport')
+    if (typeof ResizeObserver !== 'undefined') {
+      this.observer = new ResizeObserver(this.measure)
+      this.observer.observe(viewport)
+    }
+    this.measure()
+    viewport.addEventListener('scroll', this.measure)
+    viewport.addEventListener('wheel', this.wheel, {passive:false})
+    this.$nextTick(this.fit)
     // Read the native event so uni-app's event wrapper doesn't hide the pointer fields.
     this.element('viewport')?.addEventListener('pointerdown', this.beginDrag)
     this.element('graph')?.addEventListener('keydown', this.onCanvasKey)
@@ -227,6 +282,9 @@ export default {
   },
   beforeUnmount() {
     // #ifdef H5
+    this.observer?.disconnect()
+    this.element('viewport')?.removeEventListener('scroll', this.measure)
+    this.element('viewport')?.removeEventListener('wheel', this.wheel)
     this.element('viewport')?.removeEventListener('pointerdown', this.beginDrag)
     this.element('graph')?.removeEventListener('keydown', this.onCanvasKey)
     this.stopDrag?.()
@@ -234,7 +292,27 @@ export default {
     // #endif
   },
   methods: {
-    shortDate(timestamp) { return Number.isFinite(timestamp) ? formatTime(timestamp).slice(5) : '未设截止' },
+    onBlank(event) {
+      if (this.editable && !event.target.closest('.edge,.node')) this.$emit('create')
+    },
+    trace(task) { this.tracing = true; this.locate(task) },
+    measure() {
+      const v = this.element('viewport')
+      if (v) this.frame = {x:v.scrollLeft, y:v.scrollTop, width:v.clientWidth, height:v.clientHeight}
+    },
+    mapRect(x,y,w,h) {
+      const unitX = 100 / Math.max(this.frame.width, this.diagram.width*this.zoom+192)
+      const unitY = 100 / Math.max(this.frame.height, this.diagram.height*this.zoom+144)
+      return {left:x*unitX+'%', top:y*unitY+'%', width:w*unitX+'%', height:h*unitY+'%'}
+    },
+    wheel(event) {
+      if (!event.ctrlKey && !event.metaKey) return
+      event.preventDefault()
+      const v = this.element('viewport')
+      const rect = v.getBoundingClientRect()
+      this.setZoom(this.zoom*Math.exp(-event.deltaY*.004), event.clientX-rect.left, event.clientY-rect.top)
+    },
+    shortDate(timestamp) { return Number.isFinite(timestamp) ? formatTime(timestamp).slice(5,10).replace('-', '/') : '未设截止' },
     canReceive(task) {
       return ['draft', 'ready', 'waiting', 'scheduled', 'pending_review', 'recheck', 'approved'].includes(task.status)
     },
@@ -253,7 +331,8 @@ export default {
     element(name) { return this.$refs[name]?.$el || this.$refs[name] },
     focusSearch() {
       // #ifdef H5
-      this.element('graph')?.querySelector('.graph-search input')?.focus()
+      this.searchOpen = true
+      this.$nextTick(() => this.element('graph')?.querySelector('.graph-search input')?.focus())
       // #endif
     },
     locate(task) {
@@ -280,14 +359,16 @@ export default {
       })
       // #endif
     },
-    setZoom(value) {
+    setZoom(value, anchorX, anchorY) {
       const viewport = this.element('viewport')
       const board = this.element('board')
       if (!viewport || !board || this.stopDrag) return
-      const x = (viewport.scrollLeft + viewport.clientWidth / 2 - board.offsetLeft) / this.zoom
-      const y = (viewport.scrollTop + viewport.clientHeight / 2 - board.offsetTop) / this.zoom
+      anchorX ??= viewport.clientWidth / 2
+      anchorY ??= viewport.clientHeight / 2
+      const x = (viewport.scrollLeft + anchorX - board.offsetLeft) / this.zoom
+      const y = (viewport.scrollTop + anchorY - board.offsetTop) / this.zoom
       this.zoom = Math.max(0.35, Math.min(2, Math.round(value * 100) / 100))
-      this.$nextTick(() => this.centerView(x, y, false))
+      this.$nextTick(() => viewport.scrollTo(board.offsetLeft+x*this.zoom-anchorX, board.offsetTop+y*this.zoom-anchorY))
     },
     fit() {
       const viewport = this.element('viewport')
@@ -474,8 +555,8 @@ export default {
           }
           const x = Math.max(minimumPosition, node.x + dx / zoom)
           const y = Math.max(minimumPosition, node.y + dy / zoom)
-          const alignX = this.snapEnabled ? closestAlignment(neighbors, 'x', x, snapDistance / zoom) : null
-          const alignY = this.snapEnabled ? closestAlignment(neighbors, 'y', y, snapDistance / zoom) : null
+          const alignX = this.snapEnabled && !next.altKey ? closestAlignment(neighbors, 'x', x, snapDistance / zoom) : null
+          const alignY = this.snapEnabled && !next.altKey ? closestAlignment(neighbors, 'y', y, snapDistance / zoom) : null
           this.alignment = { x: alignX, y: alignY }
           this.animateLayout(arrangeAround(id, { x: alignX ?? x, y: alignY ?? y }, neighbors), id)
         }
@@ -521,20 +602,10 @@ export default {
 </script>
 
 <style scoped>
-.graph{min-width:0;display:flex;flex-direction:column;border:1px solid var(--line);border-radius:13px;background:#fff}
-.graph-heading,.graph-footer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:9px;padding:13px 16px}
-.graph-heading{border-radius:13px 13px 0 0;background:#fff}
-.graph-title{display:block;font-size:15px;font-weight:740;color:var(--ink)}
-.graph-tip,.graph-footer,.node-meta{font-size:11px;color:var(--muted)}
-.graph-tip{display:block;margin-top:3px}
-.graph-stage{position:relative;min-width:0}
-.graph-stage .zoom-tools{position:absolute;z-index:4;bottom:13px;left:13px;padding:4px;background:#fffffff0;border:1px solid var(--line);border-radius:11px;box-shadow:0 5px 18px #28463715}
-.graph-stage .zoom-tools .graph-button{padding-block:1px}
-.graph-legend{display:flex;gap:8px 15px;flex-wrap:wrap;padding:9px 13px;border-radius:0 0 13px 13px;border-top:1px solid var(--border-soft);background:var(--page);color:#40544e;font-size:11px}
-.graph-legend>text:last-child{margin-left:auto}
-.graph-footer{border-top:1px solid var(--line);background:#fbfdfb}
-.graph-controls,.zoom-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.graph-controls{padding:0 16px 12px;border-bottom:1px solid #deebe3}
+
+.graph-controls{position:absolute;z-index:6;display:flex;gap:8px;left:14px;top:12px}
+.graph-button,.layout-actions button{border:0;background:transparent;color:var(--accent-strong);font-size:12px}
+.layout-actions{display:flex;gap:12px;align-items:center}
 .graph-search{position:relative;flex:1;min-width:130px}
 .graph-search input{height:34px;box-sizing:border-box;padding:0 10px;background:#f4faf6;border:1px solid #d4e5d9;border-radius:9px;font-size:12px;color:#254539}
 .graph-search:focus-within input{border-color:#58a77e}
@@ -543,69 +614,16 @@ export default {
 .graph-result{background:transparent}
 .graph-result:hover,.graph-result:focus-visible{background:#e6f4eb}
 .graph-result::after{border:0}
-.snap-switch[aria-pressed="true"]{background:#e5f4ea;color:#216345}
-.zoom-step{min-width:32px;padding-inline:5px}
-.zoom-value{min-width:50px;font-variant-numeric:tabular-nums}
-.save-status{color:#376c51}
-.save-status.warning{color:#9c4d31}
-.graph-button:focus-visible,.viewport:focus-visible{outline:2px solid #44986f;outline-offset:-2px}
-.tools{display:flex;gap:6px;flex-wrap:wrap}
-.graph-button{margin:0;padding:4px 11px;font-size:12px;line-height:26px;border:1px solid var(--accent-border);border-radius:9px;color:var(--accent-strong);background:#fff}
-.graph-button.strong{background:var(--accent);border-color:var(--accent);color:#fff;box-shadow:0 6px 16px -8px rgba(47,158,104,.5)}
-.graph-button::after,.node-body::after,.port::after,.edge::after{border:0}
-.viewport{flex:1;overflow:auto;cursor:grab;user-select:none;min-height:435px;max-height:65vh;background:var(--canvas)}
-.viewport.panning,.viewport.panning .node-body{cursor:grabbing}
-.scaled{
-  position:relative;
-  min-width:100%;
-  min-height:100%;
-  background:radial-gradient(circle,rgba(43,96,70,.17) 1px,transparent 1.2px) 0 0 / 20px 20px,var(--canvas);
-}
+
+.viewport{user-select:none}
+.scaled{position:relative;min-width:100%;min-height:100%}
 .board{position:absolute;left:96px;top:72px;transform-origin:top left}
 .alignment-guide{position:absolute;z-index:1;pointer-events:none}
 .alignment-guide.vertical{top:0;bottom:0;border-left:1px dashed #3fb97a}
 .alignment-guide.horizontal{left:0;right:0;border-top:1px dashed #3fb97a}
-.node{
-  position:absolute;
-  z-index:1;
-  width:148px;
-  height:86px;
-  background:#f6fbf7;
-  border:1px solid rgba(255,255,255,.82);
-  border-radius:13px;
-  box-shadow:0 1px 3px rgba(26,64,42,.15),0 10px 24px -13px rgba(26,64,42,.32);
-}
-@supports ((backdrop-filter:blur(16px)) or (-webkit-backdrop-filter:blur(16px))){
-  .node{
-    background:rgba(255,255,255,.15);
-    -webkit-backdrop-filter:blur(16px);
-    backdrop-filter:blur(16px);
-  }
-}
-.node.located{outline:2px dashed #4f9b70;outline-offset:5px}
-.node.active{box-shadow:0 0 0 2px #367e5a,0 10px 24px -13px rgba(26,64,42,.32)}
-.node.dragging{z-index:3;box-shadow:0 0 0 2px #367e5a,0 14px 32px -12px rgba(31,44,38,.42)}
+
+.node.located{outline:2px dashed var(--accent-line);outline-offset:5px}
+.node.dragging{z-index:5}
 .node.dragging .node-body{cursor:grabbing}
-.node-body{display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;gap:2px;width:100%;height:100%;margin:0;padding:9px 12px;background:transparent;line-height:1.35;text-align:left;cursor:grab;touch-action:none;user-select:none}
-.node-top{display:flex;align-items:center;justify-content:space-between;width:100%;gap:4px}
-.node-date{color:#40544e;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.node-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow:hidden;overflow-wrap:anywhere;width:100%;max-width:100%;font-size:15px;font-weight:720;line-height:1.18;color:#172622}
-.node-owner{display:flex;align-items:center;gap:5px;max-width:100%;min-width:0}
-.node-owner .node-meta{flex:1;min-width:0;color:#40544e;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.state{font-size:11px;border-radius:4px;padding:1px 5px;background:var(--state-neutral-bg);color:var(--state-neutral-ink);font-weight:680;white-space:nowrap}
-.state[data-state="approved"]{background:var(--state-pass-bg);color:var(--state-pass-ink)}
-.state[data-state="ready"],.state[data-state="in_progress"]{background:var(--state-active-bg);color:var(--state-active-ink)}
-.state[data-state="waiting"],.state[data-state="scheduled"]{background:var(--state-wait-bg);color:var(--state-wait-ink)}
-.state[data-state="pending_review"],.state[data-state="recheck"]{background:var(--state-review-bg);color:var(--state-review-ink)}
-.state[data-state="changes_requested"]{background:var(--state-changes-bg);color:var(--state-changes-ink)}
-.port{position:absolute;top:calc(50% - 9px);width:18px;height:18px;margin:0;padding:0;border-radius:50%;z-index:2;border:3px solid var(--paper);background:var(--port);box-shadow:0 0 0 1px var(--port);touch-action:none}
-.port.outbound{right:-9px;cursor:crosshair}.port.inbound{left:-9px;background:var(--paper);border:3px solid var(--port)}
-.port:hover,.port:focus-visible{box-shadow:0 0 0 4px var(--glow);background:var(--accent)}
-.edge{position:absolute;z-index:0;transform-origin:0 50%;height:14px;margin:-7px 0 0;padding:0;background:transparent;border:0;color:var(--edge);border-radius:0}
-.edge.pending{color:var(--waiting-edge)}.edge.chosen,.edge:hover{color:var(--accent)}
-.stroke{position:absolute;left:0;right:0;top:6px;border-top:2px solid currentColor}
-.pending .stroke{border-top-style:dashed}.chosen .stroke{border-top-width:3px}
-.stroke::after{content:'';position:absolute;right:0;top:-5px;border-left:7px solid currentColor;border-top:4px solid transparent;border-bottom:4px solid transparent}
-.ghost{pointer-events:none}
-.empty{display:block;padding:24px;font-size:13px;color:var(--muted)}
+.tracing .node:not(.on-path,:hover){opacity:.48}
 </style>
