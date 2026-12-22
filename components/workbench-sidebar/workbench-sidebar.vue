@@ -1,7 +1,8 @@
 <template>
   <aside class="app-sidebar" id="app-sidebar" aria-label="侧栏">
     <div class="sidebar-head">
-      <button class="rail-toggle" id="sidebar-toggle" type="button" :aria-expanded="!collapsed" @click="$emit('toggle')" aria-controls="sidebar-content" title="切换侧栏" aria-label="切换侧栏"><i class="icon icon-panel" aria-hidden="true"></i></button>
+      <button class="rail-toggle" id="sidebar-toggle" type="button" :aria-expanded="!collapsed" aria-controls="sidebar-content"
+        :title="sidebarAction" :aria-label="sidebarAction" @click="$emit('toggle')"><i class="icon icon-panel" aria-hidden="true"></i></button>
       <span class="sidebar-wordmark"><i class="brand-mark" aria-hidden="true"></i><span>研序<small>项目协作</small></span></span>
     </div>
     <div class="sidebar-content" id="sidebar-content">
@@ -89,6 +90,7 @@ export default {
   emits: ['toggle', 'create', 'search', 'navigate', 'projects', 'select-project', 'account', 'join', 'password', 'logout'],
   data() { return { roleLabels, completedOpen: false } },
   computed: {
+    sidebarAction() { return this.collapsed ? '展开侧栏' : '收起侧栏' },
     projectListOpen() { return this.expanded && !this.collapsed },
     projectGroups() {
       return [

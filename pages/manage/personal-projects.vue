@@ -6,7 +6,7 @@
         <div class="personal-join">
           <div id="personal-join-code" class="personal-join-field">
             <!-- #ifdef H5 -->
-            <component :is="'input'" ref="joinCode" class="wb-input" type="text" :value="code" :disabled="joining"
+            <component :is="'input'" id="personal-project-invite-code" ref="joinCode" class="wb-input" type="text" :value="code" :disabled="joining"
               aria-label="项目邀请码" placeholder="输入组长发来的邀请码" autocomplete="off" maxlength="128"
               @input="code = $event.target.value" @keydown.enter.prevent="join" />
             <!-- #endif -->

@@ -9,7 +9,8 @@
             {{ section.label }}<span v-if="section.id !== 'records'">{{ queues[section.id].length }}</span>
           </component>
         </div>
-        <input class="wb-input" v-model="query" placeholder="搜索任务或执行人" aria-label="搜索任务或执行人" />
+        <component :is="'input'" id="delivery-task-search" class="wb-input" type="text" :value="query"
+          placeholder="搜索任务或执行人" aria-label="搜索任务或执行人" @input="query = $event.target.value" />
         <div class="delivery-list">
           <component :is="'button'" type="button" v-for="item in visibleItems" :key="item.taskId" class="delivery-row"
             :aria-current="selected?.taskId === item.taskId ? 'true' : undefined"

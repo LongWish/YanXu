@@ -62,14 +62,19 @@
           </button>
         </view>
         <template v-if="progressOpen">
-          <text class="label">进展说明</text>
-          <textarea class="field" v-model="progressNote" maxlength="4000" placeholder="记录当前完成情况" />
+          <component :is="'label'" class="label" for="task-progress-note">进展说明</component>
+          <component :is="'textarea'" id="task-progress-note" class="field" :value="progressNote" maxlength="4000"
+            placeholder="记录当前完成情况" @input="progressNote = $event.target.value" />
           <view class="actions"><button class="btn" :disabled="busy || !progressNote.trim()" @click="saveProgress">保存进展</button></view>
         </template>
         <view v-if="canSubmit && submitOpen" class="submission-form">
-          <text class="label">成果说明</text><textarea class="field" v-model="summary" maxlength="4000" placeholder="说明这版交付的内容" />
+          <component :is="'label'" class="label" for="task-submission-summary">成果说明</component>
+          <component :is="'textarea'" id="task-submission-summary" class="field" :value="summary" maxlength="4000"
+            placeholder="说明这版交付的内容" @input="summary = $event.target.value" />
           <text class="label">交付材料</text><p class="meta">{{ requireMaterials ? '文件或链接至少提供一项，也可以两种都交。' : '可以只交成果说明。' }}</p>
-          <text class="label">成果链接</text><input class="wb-input" v-model="url" maxlength="2048" aria-label="成果链接" placeholder="https://…" />
+          <component :is="'label'" class="label" for="task-submission-link">成果链接</component>
+          <component :is="'input'" id="task-submission-link" class="wb-input" type="text" :value="url" maxlength="2048"
+            placeholder="https://…" @input="url = $event.target.value" />
           <text v-if="task.reviewMode !== 'executor' && url.trim()" class="meta">请确认审核人可以打开此链接。</text>
           <view v-for="(file, i) in files" :key="file.uploadId" class="attach-row">
             <text class="meta">{{ file.name }} · {{ formatBytes(file.size) }}</text>
@@ -109,7 +114,8 @@
             </view>
             <text v-else class="meta">附件已移除</text>
             <view v-if="removal?.submissionId === item.submissionId && removal.attachmentId === att.attachmentId" class="detail-card">
-              <input v-model="removal.reason" class="wb-input" aria-label="移除附件原因" maxlength="4000" placeholder="填写移除原因" />
+              <component :is="'input'" id="task-attachment-removal-reason" class="wb-input" type="text" :value="removal.reason"
+                aria-label="移除附件原因" maxlength="4000" placeholder="填写移除原因" @input="removal.reason = $event.target.value" />
               <view class="actions">
                 <button class="btn" :disabled="busy" @click="removal = null">取消</button>
                 <button class="btn" :disabled="busy || !removal.reason.trim()" @click="removeAttachment">确认移除</button>
@@ -135,8 +141,9 @@
           </view>
           <template v-if="activeSubmission?.submissionId === item.submissionId && manager">
             <template v-if="task.canReview">
-              <text class="label">审核意见（退回时必填）</text>
-              <textarea class="field" v-model="comment" maxlength="4000" placeholder="填写审核意见" />
+              <component :is="'label'" class="label" for="task-review-comment">审核意见（退回时必填）</component>
+              <component :is="'textarea'" id="task-review-comment" class="field" :value="comment" maxlength="4000"
+                placeholder="填写审核意见" @input="comment = $event.target.value" />
               <view class="actions">
                 <button class="btn primary" :disabled="busy" @click="review('approve')">{{ task.status === 'recheck' ? '复核通过 · 沿用原成果' : '审核通过' }}</button>
                 <button class="btn" :disabled="busy || !comment.trim()" @click="review('return')">退回修改</button>

@@ -4,6 +4,11 @@
 	export default {
 		onLaunch: function() {
 			console.log('App Launch')
+			// #ifdef H5
+			this.$watch(() => this.$route?.matched.length, count => {
+				if (count === 0) window.location.replace(import.meta.env.BASE_URL + 'static/404.html')
+			}, { immediate: true })
+			// #endif
 			initUniIdPages()
 		},
 		onShow: function() {

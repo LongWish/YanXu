@@ -1,6 +1,6 @@
 <template>
   <view class="yx-final" :data-theme="themes[themeIndex].id" :class="{'motion-paused': !motion}">
-  <view class="desktop-shell" :class="{'rail-collapsed':sidebarCollapsed}">
+  <div class="desktop-shell" :class="{ 'rail-collapsed': sidebarCollapsed }">
   <workbench-sidebar :items="tabs.filter(item => !item.extra)" :projects="projects" :tab="tab" :project-id="project?.projectId"
     :actor="actorName" :avatar="avatars[viewerUid]" :manager="manager" :logged-in="!!viewerUid" :can-search="!!project && !busy"
     :busy="busy" :collapsed="sidebarCollapsed" :expanded="expanded" :review-count="myReviews.length"
@@ -117,8 +117,8 @@
               </header>
               <section v-if="taskPaneView === 'list'" id="task-pane-index" class="task-list pane-in" aria-label="任务索引">
                 <div class="list-tools">
-                  <input id="workbench-task-search" ref="taskSearch" v-model="taskQuery" class="wb-input task-search" placeholder="搜索任务、执行人"
-                    aria-label="搜索任务、执行人" @confirm="selectFirstTask" />
+                  <component :is="'input'" id="workbench-task-search" ref="taskSearch" class="wb-input task-search" type="text" :value="taskQuery"
+                    placeholder="搜索任务、执行人" aria-label="搜索任务、执行人" @input="taskQuery = $event.target.value" @keydown.enter="selectFirstTask" />
                   <workbench-select v-model="taskFilterIndex" :options="taskFilters" label-key="label" label="任务状态" appearance="compact" />
                   <output class="task-count" aria-live="polite">{{ visibleTasks.length }} / {{ tasks.length }}</output>
                 </div>
@@ -232,7 +232,7 @@
           </view>
         </template>
   </main>
-  </view>
+  </div>
 
     <view v-if="dialog" class="scrim" @click.self="close" @keydown.esc.stop.prevent="close">
       <view ref="dialogPanel" class="dialog" :class="{ 'project-mode-dialog': dialog.kind === 'project' && dialog.step === 'mode', 'task-form-dialog': taskDialog }"
@@ -682,13 +682,14 @@ export default {
       this.taskPaneView = 'list'
       this.$nextTick(() => {
         // #ifdef H5
-        const input = this.$refs.taskSearch?.$el?.querySelector('input')
+        const input = this.$refs.taskSearch
         input?.focus({ preventScroll: true })
         input?.select()
         // #endif
       })
     },
-    selectFirstTask() {
+    selectFirstTask(event) {
+      if (event.isComposing) return
       if (this.visibleTasks.length) this.$refs.workGraph?.locate(this.visibleTasks[0])
     },
     openTask(id, version = '') {

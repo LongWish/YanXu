@@ -18,7 +18,8 @@
         </button>
       </div>
       <div class="personal-filters">
-        <input id="personal-task-search" ref="taskSearch" v-model="search" class="wb-input" placeholder="搜索我的任务" aria-label="搜索个人任务" />
+        <component :is="'input'" id="personal-task-search" ref="taskSearch" class="wb-input" type="text" :value="search"
+          placeholder="搜索我的任务" aria-label="搜索个人任务" @input="search = $event.target.value" />
         <div class="personal-filter"><span>所属项目</span>
           <workbench-select v-model="index" :options="choices" label-key="name" label="所属项目" />
         </div>
@@ -130,7 +131,7 @@ export default {
       this.page = 'tasks'
       this.$nextTick(() => {
         // #ifdef H5
-        const input = this.$refs.taskSearch?.$el?.querySelector('input')
+        const input = this.$refs.taskSearch
         input?.focus({ preventScroll: true })
         input?.select()
         // #endif

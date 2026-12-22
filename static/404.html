@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>页面未找到 · 研序</title>
+  <link rel="icon" type="image/png" href="/static/favicon.png">
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      display: grid;
+      place-items: center;
+      min-height: 100vh;
+      min-height: 100dvh;
+      margin: 0;
+      padding: 24px;
+      background: radial-gradient(ellipse at 25% 5%, #e1f1e8, transparent 62%), #f7faf7;
+      color: #172622;
+      font: 16px/1.6 "Geist", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+    }
+    main {
+      position: relative;
+      isolation: isolate;
+      overflow: hidden;
+      width: min(100%, 660px);
+      padding: clamp(28px, 7vw, 66px);
+      border: 1px solid #c9e1d4;
+      border-radius: 24px;
+      background: #fdfefd;
+      box-shadow: 0 24px 68px #104e4410;
+    }
+    main::before {
+      content: "";
+      position: absolute;
+      z-index: -1;
+      inset: -48% -52% -14% 63%;
+      border: 1px solid #d7ebe0;
+      border-radius: 50%;
+      box-shadow: 0 0 0 30px #edf6f0, 0 0 0 31px #d7ebe0, 0 0 0 68px #f4faf6;
+      transform: rotate(-27deg);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; }
+    .code {
+      margin: 34px 0 0;
+      color: #176d60;
+      font: 700 clamp(52px, 11vw, 88px)/1 "IBM Plex Mono", Consolas, monospace;
+      letter-spacing: -.05em;
+    }
+    h1 { margin: 10px 0 0; font-size: clamp(26px, 5vw, 36px); line-height: 1.2; }
+    .explanation { margin: 12px 0 24px; color: #40544e; }
+    a {
+      display: inline-flex;
+      align-items: center;
+      min-height: 44px;
+      padding: 0 16px;
+      border-radius: 8px;
+      background: #176d60;
+      color: #fff;
+      font-weight: 650;
+      text-decoration: none;
+    }
+    a:hover { background: #104e44; }
+    a:focus-visible { outline: 2px solid #176d60; outline-offset: 3px; }
+  </style>
+</head>
+<body>
+  <main aria-labelledby="page-title">
+    <div class="brand"><img src="/static/favicon.png" alt="" width="31" height="31">研序</div>
+    <p class="code">404</p>
+    <h1 id="page-title">页面没找到</h1>
+    <p class="explanation">这个地址可能有误，或指向已经移除的页面。</p>
+    <a href="/">返回工作台</a>
+  </main>
+</body>
+</html>
