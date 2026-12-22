@@ -61,7 +61,7 @@
         <h3>开工与审核</h3>
         <workflow-options :model-value="value.modes" :personal="personal" :disabled="busy"
           @update:model-value="change('modes', $event)" />
-        <template v-if="value.status !== 'approved' && value.modes.reviewMode === 'manual'">
+        <template v-if="value.modes.reviewMode === 'manual'">
           <p class="field-note">可指定多位审核人。留空由符合条件的组长或管理员审核。</p>
           <div v-if="reviewers.length" class="reviewer-choices" role="group" aria-label="指定审核人">
             <component :is="'button'" v-for="member in reviewers" :key="member.uid" type="button" class="wb-control reviewer-choice"

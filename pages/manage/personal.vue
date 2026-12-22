@@ -40,7 +40,8 @@
           <p v-if="!rows.length" class="empty">{{ (loading || (view === 'completed' && completedLoading)) ? '正在读取…' : '没有符合条件的任务。' }}</p>
         </section>
         <aside class="personal-details personal-task-details" aria-label="当前任务">
-          <task-detail v-if="taskId" :key="taskId" :id="taskId" :uid="uid" embedded personal @open="inspect" @changed="taskChanged" />
+          <task-detail v-if="taskId" :key="taskId" :id="taskId" :uid="uid" :revision="revision" embedded personal
+            @open="inspect" @full="(id, version) => $emit('detail', id, version)" @changed="taskChanged" />
           <template v-else><h2>任务详情</h2><p class="muted small">选择一项任务，查看交付要求、成果和下一步操作。</p></template>
         </aside>
       </div>
@@ -63,9 +64,9 @@
       </section>
       <aside class="personal-details personal-task-details" aria-label="消息详情">
         <template v-if="activeMessage">
-          <task-detail v-if="messageTaskId" :key="messageTaskId" :id="messageTaskId" :uid="uid"
+          <task-detail v-if="messageTaskId" :key="messageTaskId" :id="messageTaskId" :uid="uid" :revision="revision"
             :requested-version="messageTaskId === activeMessage.taskId ? activeMessage.submissionId : ''"
-            embedded personal @open="messageTaskId = $event" @changed="taskChanged" />
+            embedded personal @open="messageTaskId = $event" @full="(id, version) => $emit('detail', id, version)" @changed="taskChanged" />
           <template v-else><h2>{{ notificationLabels[activeMessage.type] || '任务动态' }}</h2><p class="muted small">{{ activeMessage.projectName }} · {{ formatTime(activeMessage.createdAt) }}</p></template>
         </template>
         <template v-else><h2>消息详情</h2><p class="muted small">选择一条消息，查看对应的任务或成果版本。</p></template>
@@ -83,8 +84,8 @@ import { callProject, listAll, dateParts, formatTime, notificationLabels, status
 
 export default {
   components: { WorkbenchSelect, WorkbenchDate, TaskDetail, PersonalProjects },
-  props: { projects: { type: Array, required: true }, actor: String, uid: { type: String, required: true }, projectId: String, busy: Boolean },
-  emits: ['joined', 'left', 'project', 'invite', 'changed', 'completion'],
+  props: { projects: { type: Array, required: true }, actor: String, uid: { type: String, required: true }, projectId: String, busy: Boolean, revision: Number },
+  emits: ['joined', 'left', 'project', 'invite', 'changed', 'completion', 'detail'],
   data() {
     return {
       pages: [{ id: 'tasks', label: '我的任务' }, { id: 'projects', label: '我的项目' }, { id: 'messages', label: '站内消息' }],
@@ -123,6 +124,9 @@ export default {
     rows() { return this.buckets[this.view] },
     unreadCount() { return this.messages.filter(item => !item.readAt).length },
     visibleMessages() { return this.unreadOnly ? this.messages.filter(item => !item.readAt) : this.messages }
+  },
+  watch: {
+    revision() { this.reloadTaskLists(); this.loadMessages() }
   },
   mounted() { this.loadTasks(); this.loadMessages() },
   methods: {
@@ -233,6 +237,10 @@ export default {
       if (this.view === 'completed') this.selectView('completed')
     },
     inspect(taskId) { this.taskId = taskId },
+    forgetTask(taskId) {
+      if (this.taskId === taskId) this.taskId = ''
+      if (this.messageTaskId === taskId) this.messageTaskId = ''
+    },
     taskChanged(projectId) {
       this.$emit('changed', projectId)
       this.reloadTaskLists()

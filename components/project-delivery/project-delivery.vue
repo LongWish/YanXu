@@ -30,7 +30,8 @@
       </aside>
       <div class="delivery-main">
         <task-detail v-if="selected" :key="selected.taskId" :id="selected.taskId" :requested-version="selection.version"
-          :uid="uid" embedded delivery @open="$emit('open', $event)" @changed="$emit('changed', $event)" />
+          :uid="uid" :revision="selected.version" embedded delivery
+          @full="(id, version) => $emit('open', id, version)" @changed="$emit('changed', $event)" />
         <p v-else-if="queues[group].length" class="delivery-empty">选择一项成果查看版本和验收要求。</p>
       </div>
     </div>

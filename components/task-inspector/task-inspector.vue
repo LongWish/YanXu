@@ -51,16 +51,10 @@
       </section>
       <div class="inspector-actions">
         <button class="wb-control" :disabled="busy" @click="$emit('detail', selected.taskId)">任务详情</button>
-        <template v-if="manager">
-          <button class="wb-control" :disabled="busy" @click="$emit('edit', selected)">{{ selected.status === 'approved' ? '推进方式' : '编辑任务' }}</button>
-          <button v-if="selected.status === 'draft'" class="primary" :disabled="busy" @click="$emit('publish', selected)">发布任务</button>
-          <button v-else class="primary" :disabled="busy" @click="$emit('delivery', selected.taskId)">成果与审核</button>
-          <button v-if="selected.status === 'approved'" class="wb-control" :disabled="busy" @click="$emit('revoke', selected)">撤回验收</button>
-          <button v-if="['pending_review','recheck','approved'].includes(selected.status)" class="wb-control" :disabled="busy" @click="$emit('review-basis', selected)">调整验收依据</button>
-          <button v-if="['waiting','scheduled','ready'].includes(selected.status)" class="wb-control" :disabled="busy" @click="$emit('withdraw')">撤回派发</button>
-          <button class="wb-control is-danger" :disabled="busy" @click="$emit('remove')">删除任务</button>
-        </template>
+        <button v-if="selected.status !== 'draft'" class="wb-control" :disabled="busy" @click="$emit('delivery', selected.taskId)">成果与审核</button>
       </div>
+      <task-management-actions v-if="manager" :task="selected" :busy="busy" class="inspector-actions"
+        @action="(action, task) => $emit('manage', action, task)" />
     </template>
     <p v-else class="muted small">选中任务查看计划和前置依赖。</p>
   </section>
@@ -69,11 +63,12 @@
 <script>
 import MemberAvatar from '@/components/member-avatar/member-avatar.vue'
 import AvatarStack from '@/components/member-avatar/avatar-stack.vue'
+import TaskManagementActions from '@/components/task-management-actions/task-management-actions.vue'
 import { formatTime, statusLabels } from '@/services/project.js'
 import { acceptsDependencies } from '@/services/task-network.mjs'
 
 export default {
-  components: { MemberAvatar, AvatarStack },
+  components: { MemberAvatar, AvatarStack, TaskManagementActions },
   props: {
     selected: Object,
     tasks: { type: Array, required: true },
@@ -81,7 +76,7 @@ export default {
     manager: Boolean,
     busy: Boolean
   },
-  emits: ['select', 'detail', 'edit', 'publish', 'delivery', 'revoke', 'review-basis', 'remove', 'withdraw'],
+  emits: ['select', 'detail', 'delivery', 'manage'],
   data() { return { statusLabels } },
   computed: {
     assignee() { return this.members[this.selected?.assigneeUid] },

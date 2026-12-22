@@ -34,15 +34,21 @@
         <view v-else-if="!projectsReady && failure" class="panel empty">
           <button class="wb-control" @click="load">重新读取项目</button>
         </view>
-        <personal-desk v-else-if="tab === 'personal'" ref="personalDesk" :key="refreshId" :projects="projects" :actor="actorName" :uid="viewerUid"
+        <template v-else>
+        <personal-desk v-if="tab === 'personal' || (tab === 'detail' && detailBack === 'personal')" v-show="tab === 'personal'"
+          ref="personalDesk" :revision="refreshId" :projects="projects" :actor="actorName" :uid="viewerUid"
           :project-id="project?.projectId" :busy="busy" @joined="personalJoined" @left="personalLeft" @project="switchProject"
-          @invite="newInvite" @completion="setProjectCompletion" @changed="updateTaskViews($event, false)" />
-        <section v-else-if="tab === 'detail' && detailId" class="detail-view">
-          <button class="secondary" type="button" @click="backFromTask">← {{ detailBackTitle }}</button>
-          <task-detail :key="detailId" :id="detailId" :requested-version="detailVersion" :uid="viewerUid"
-            @open="openTask" @changed="updateTaskViews" />
+          @invite="newInvite" @completion="setProjectCompletion" @detail="openTask" @changed="updateTaskViews($event, false)" />
+        <project-delivery v-if="project && (tab === 'delivery' || (tab === 'detail' && detailBack === 'delivery'))"
+          v-show="tab === 'delivery'" :key="project.projectId" :manager="manager"
+          :uid="viewerUid" :tasks="published" :reviews="reviews" :member-names="names" :request="deliveryRequest"
+          @open="openTask" @changed="updateTaskViews" />
+        <section v-if="tab === 'detail' && detailId" class="detail-view">
+          <component :is="'button'" class="wb-control is-quiet" type="button" :disabled="busy" @click="backFromTask">← 返回{{ detailBackTitle }}</component>
+          <task-detail :key="detailId" :id="detailId" :requested-version="detailVersion" :uid="viewerUid" :revision="detailTaskVersion" :workspace-busy="busy"
+            @open="openTask" @navigate="openTaskContext" @manage="manageTask" @changed="updateTaskViews" />
         </section>
-        <view v-else-if="!project && tab !== 'recycle'" class="panel empty">
+        <view v-else-if="!project && !['personal','recycle'].includes(tab)" class="panel empty">
           <text class="heading">还没有项目</text>
           <text class="muted">创建项目后，即可分配任务和编排依赖。</text>
           <button class="primary" @click="editProject(false)">新建项目</button>
@@ -156,15 +162,9 @@
                 </footer>
               </section>
               <task-inspector v-else id="task-pane-detail" class="pane-in" :selected="selected" :tasks="tasks" :members="directory.byUid" :busy="busy" :manager="manager"
-                @select="selectedId = $event" @detail="openTask" @edit="editTask" @publish="publish" @delivery="openDelivery"
-                @revoke="openRisk($event, 'revoke_acceptance')" @review-basis="openRisk($event, 'update_review_basis')"
-                @remove="removeTask" @withdraw="withdrawPublication" />
+                @select="selectedId = $event" @detail="openTask" @delivery="openDelivery" @manage="manageTask" />
             </aside>
           </view>
-
-          <project-delivery v-else-if="tab === 'delivery'" :key="project.projectId" :manager="manager"
-            :uid="viewerUid" :tasks="published" :reviews="reviews" :member-names="names" :request="deliveryRequest"
-            @open="openTask" @changed="updateTaskViews" />
 
           <view v-else-if="tab === 'members'" class="panel">
             <button v-if="!owner" class="secondary" @click="leave">退出项目</button>
@@ -230,6 +230,7 @@
             <text v-if="!deletedTasks.length" class="hint">{{ busy ? '正在读取…' : '没有已删除的任务。' }}</text>
             <text v-if="purgeJob" class="hint">{{ purgeJob.status === 'completed' ? '永久删除完成' : '云端清理中' }}</text>
           </view>
+        </template>
         </template>
   </main>
   </div>
@@ -427,6 +428,7 @@ export default {
     defaultProject() { return this.projects.find(item => item.completed !== true) || this.projects[0] },
     published() { return this.tasks.filter(task => task.status !== 'draft') },
     detailBackTitle() { return this.tabs.find(item => item.id === this.detailBack)?.title || '工作台' },
+    detailTaskVersion() { return this.tasks.find(task => task.taskId === this.detailId)?.version },
     batchAction() { return this.batchActions[this.batchActionIndex].id },
     manager() { return ['owner','admin'].includes(this.project?.role) },
     actorName() {
@@ -698,6 +700,9 @@ export default {
       this.detailId = id
       this.detailVersion = version
       this.tab = 'detail'
+      // #ifdef H5
+      window.scrollTo(0, 0)
+      // #endif
     },
     backFromTask() {
       this.tab = this.detailBack
@@ -713,8 +718,32 @@ export default {
       this.deliveryRequest = { taskId, version }
       this.tab = 'delivery'
     },
-    updateTaskViews(projectId, remountPersonal = true) {
-      if (remountPersonal) this.refreshId++
+    openTaskContext(view, task, version) {
+      return this.run(async () => {
+        if (task.projectId !== this.project?.projectId) await this.readProject(task.projectId)
+        const current = this.tasks.find(item => item.taskId === task.taskId)
+        if (!current) throw new Error('这项任务已无法查看，请刷新后重试。')
+        if (view === 'delivery') return this.openDelivery(current.taskId, version)
+        this.tab = 'plan'
+        this.inspectTask(current.taskId)
+        this.$nextTick(() => this.$refs.workGraph?.locate(current))
+      }, '正在打开任务…')
+    },
+    async manageTask(action, task) {
+      if (this.busy) return
+      if (task.projectId !== this.project?.projectId) {
+        await this.run(() => this.readProject(task.projectId), '正在读取项目…')
+        if (this.failure || task.projectId !== this.project?.projectId) return
+      }
+      const current = this.tasks.find(item => item.taskId === task.taskId)
+      if (!this.manager || !current) return
+      if (action === 'edit') return this.editTask(current)
+      if (action === 'publish') return this.publish(current)
+      if (['update_review_basis', 'revoke_acceptance'].includes(action)) return this.openRisk(current, action)
+      return this.previewTaskRemoval(current, action)
+    },
+    updateTaskViews(projectId, refreshPersonal = true) {
+      if (refreshPersonal) this.refreshId++
       if (projectId === this.project?.projectId) return this.run(() => this.readProject(projectId))
       if (this.projects.some(item => item.projectId === projectId)) {
         return this.run(async () => {
@@ -908,6 +937,7 @@ export default {
       await callProject('setProjectWorkflow', { projectId, workflow, revision: preview.revision, confirmation: preview.confirmation })
     },
     editTask(task, needsPublishDeadline = false) {
+      if (task?.status === 'approved') return
       this.failure = ''
       // #ifdef H5
       this.dialogOpener = document.activeElement
@@ -940,7 +970,7 @@ export default {
         const d = this.dialog
         const previous = this.tasks.find(task => task.taskId === d.id)
         const fields = { ...d.modes }
-        if (d.status !== 'approved' && d.modes.reviewMode === 'manual') fields.reviewerUids = d.reviewerUids
+        if (d.modes.reviewMode === 'manual') fields.reviewerUids = d.reviewerUids
         const stillDraft = draft || d.status === 'draft'
         if (d.plan) {
           const plan = {
@@ -1307,16 +1337,6 @@ export default {
       }
       if (!this.checked.length) this.batchMode = false
     },
-    removeTask() {
-      const task = this.selected
-      if (!task) return
-      this.previewTaskRemoval(task, 'delete')
-    },
-    withdrawPublication() {
-      const task = this.selected
-      if (!task) return
-      this.previewTaskRemoval(task, 'withdraw_publication')
-    },
     previewTaskRemoval(task, action) {
       return this.run(async () => {
         const preview = await callProject('previewTaskRemoval', { taskId: task.taskId, action })
@@ -1336,6 +1356,11 @@ export default {
         await callProject(method, { taskId: task.taskId, version: preview.version, revision: preview.revision, confirmation: preview.confirmation })
         this.selectedId = ''
         await this.readProject(this.project.projectId)
+        if (action === 'delete' && this.tab === 'detail' && this.detailId === task.taskId) {
+          this.$refs.personalDesk?.forgetTask(task.taskId)
+          this.refreshId++
+          this.backFromTask()
+        }
       })
     },
     async deleteProject() {

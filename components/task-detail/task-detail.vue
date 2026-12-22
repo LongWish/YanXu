@@ -3,7 +3,14 @@
     <view class="task-detail-head">
       <view><p class="context">{{ project?.name }}</p><h1>{{ task?.title || '任务详情' }}</h1></view>
       <view class="person-line">
-        <button v-if="delivery && task" class="btn" @click="openTask(id)">查看任务</button>
+        <component :is="'button'" v-if="embedded && task" type="button" class="btn primary" :disabled="busy || uploading"
+          @click="$emit('full', id, delivery ? displayedSubmissions[0]?.submissionId : requestedVersion)">打开任务详情</component>
+        <template v-if="!embedded && task">
+          <component :is="'button'" type="button" class="btn" :disabled="workspaceBusy || busy || uploading"
+            @click="$emit('navigate', 'plan', task)">在工作网络中定位</component>
+          <component :is="'button'" v-if="task.status !== 'draft'" type="button" class="btn" :disabled="workspaceBusy || busy || uploading"
+            @click="$emit('navigate', 'delivery', task, requestedVersion || activeSubmission?.submissionId)">成果与审核</component>
+        </template>
         <button class="btn" :disabled="busy" @click="load">刷新</button>
       </view>
     </view>
@@ -12,7 +19,19 @@
     <template v-if="task">
       <div class="task-detail-layout"><div class="task-detail-column">
       <view class="detail-card task-summary">
-        <view class="row"><text class="section">任务要求</text><text class="pill" :class="[task.status, {late: task.overdue}]">{{ statusLabels[task.status] }}{{ task.overdue ? ' · 逾期' : '' }}</text></view>
+        <div class="row">
+          <text class="section">任务要求</text>
+          <div class="person-line">
+            <text class="pill" :class="[task.status, {late: task.overdue}]">{{ statusLabels[task.status] }}{{ task.overdue ? ' · 逾期' : '' }}</text>
+            <div v-if="!embedded && manager" class="task-management" @focusout="closeManagementOnBlur" @keydown.esc="closeManagementOnEscape">
+              <component :is="'button'" ref="managementTrigger" class="wb-control is-quiet" type="button"
+                :aria-expanded="managementOpen" aria-controls="task-management-actions" :disabled="workspaceBusy || busy || uploading"
+                @click="toggleManagement">任务管理<i class="wb-chevron" aria-hidden="true"></i></component>
+              <task-management-actions v-show="managementOpen" id="task-management-actions" class="task-management-menu"
+                role="group" aria-label="任务管理操作" :task="task" :busy="workspaceBusy || busy || uploading" @action="runManagementAction" />
+            </div>
+          </div>
+        </div>
         <dl class="task-time-summary" aria-label="任务时间">
           <div class="metric-card"><dt class="meta">计划开始</dt><dd class="entry-title">{{ task.plannedStartAt ? formatTime(task.plannedStartAt) : '未设置' }}</dd></div>
           <div class="metric-card"><dt class="meta">实际开工</dt><dd class="entry-title">{{ task.startedAt ? formatTime(task.startedAt) : '未记录' }}</dd></div>
@@ -62,18 +81,18 @@
           </button>
         </view>
         <template v-if="progressOpen">
-          <component :is="'label'" class="label" for="task-progress-note">进展说明</component>
-          <component :is="'textarea'" id="task-progress-note" class="field" :value="progressNote" maxlength="4000"
+          <component :is="'label'" class="label" :for="fieldPrefix + '-progress-note'">进展说明</component>
+          <component :is="'textarea'" :id="fieldPrefix + '-progress-note'" class="field" :value="progressNote" maxlength="4000"
             placeholder="记录当前完成情况" @input="progressNote = $event.target.value" />
           <view class="actions"><button class="btn" :disabled="busy || !progressNote.trim()" @click="saveProgress">保存进展</button></view>
         </template>
         <view v-if="canSubmit && submitOpen" class="submission-form">
-          <component :is="'label'" class="label" for="task-submission-summary">成果说明</component>
-          <component :is="'textarea'" id="task-submission-summary" class="field" :value="summary" maxlength="4000"
+          <component :is="'label'" class="label" :for="fieldPrefix + '-submission-summary'">成果说明</component>
+          <component :is="'textarea'" :id="fieldPrefix + '-submission-summary'" class="field" :value="summary" maxlength="4000"
             placeholder="说明这版交付的内容" @input="summary = $event.target.value" />
           <text class="label">交付材料</text><p class="meta">{{ requireMaterials ? '文件或链接至少提供一项，也可以两种都交。' : '可以只交成果说明。' }}</p>
-          <component :is="'label'" class="label" for="task-submission-link">成果链接</component>
-          <component :is="'input'" id="task-submission-link" class="wb-input" type="text" :value="url" maxlength="2048"
+          <component :is="'label'" class="label" :for="fieldPrefix + '-submission-link'">成果链接</component>
+          <component :is="'input'" :id="fieldPrefix + '-submission-link'" class="wb-input" type="text" :value="url" maxlength="2048"
             placeholder="https://…" @input="url = $event.target.value" />
           <text v-if="task.reviewMode !== 'executor' && url.trim()" class="meta">请确认审核人可以打开此链接。</text>
           <view v-for="(file, i) in files" :key="file.uploadId" class="attach-row">
@@ -81,7 +100,16 @@
             <button class="btn" :disabled="busy" @click="files.splice(i, 1)">移除</button>
           </view>
           <view class="actions">
+            <!-- #ifdef H5 -->
+            <component :is="'label'" class="btn attachment-picker" :class="{ 'is-disabled': busy || uploading }">
+              <span>{{ uploading ? '上传中…' : '＋ 添加附件' }}</span>
+              <component :is="'input'" :id="fieldPrefix + '-attachment-picker'" type="file" multiple
+                :disabled="busy || uploading" @change="pickFiles" />
+            </component>
+            <!-- #endif -->
+            <!-- #ifndef H5 -->
             <button class="btn" :disabled="busy || uploading" @click="pickFiles">{{ uploading ? '上传中…' : '＋ 添加附件' }}</button>
+            <!-- #endif -->
             <button class="btn primary" :disabled="busy || uploading || !summary.trim() || !canSubmitNow" @click="submit">
               {{ task.reviewMode === 'executor' ? '提交并确认完成' : (task.status === 'changes_requested' ? '提交修订版' : '提交审核') }}
             </button>
@@ -114,7 +142,7 @@
             </view>
             <text v-else class="meta">附件已移除</text>
             <view v-if="removal?.submissionId === item.submissionId && removal.attachmentId === att.attachmentId" class="detail-card">
-              <component :is="'input'" id="task-attachment-removal-reason" class="wb-input" type="text" :value="removal.reason"
+              <component :is="'input'" :id="fieldPrefix + '-attachment-removal-reason'" class="wb-input" type="text" :value="removal.reason"
                 aria-label="移除附件原因" maxlength="4000" placeholder="填写移除原因" @input="removal.reason = $event.target.value" />
               <view class="actions">
                 <button class="btn" :disabled="busy" @click="removal = null">取消</button>
@@ -141,8 +169,9 @@
           </view>
           <template v-if="activeSubmission?.submissionId === item.submissionId && manager">
             <template v-if="task.canReview">
-              <component :is="'label'" class="label" for="task-review-comment">审核意见（退回时必填）</component>
-              <component :is="'textarea'" id="task-review-comment" class="field" :value="comment" maxlength="4000"
+              <h3 class="label">{{ task.status === 'recheck' ? '复核当前版本' : '审核当前版本' }}</h3>
+              <component :is="'label'" class="label" :for="fieldPrefix + '-review-comment'">审核意见（退回时必填）</component>
+              <component :is="'textarea'" :id="fieldPrefix + '-review-comment'" class="field" :value="comment" maxlength="4000"
                 placeholder="填写审核意见" @input="comment = $event.target.value" />
               <view class="actions">
                 <button class="btn primary" :disabled="busy" @click="review('approve')">{{ task.status === 'recheck' ? '复核通过 · 沿用原成果' : '审核通过' }}</button>
@@ -167,27 +196,31 @@ import { callProject, listAll, formatTime, requestId, statusLabels, memberDirect
 import MemberAvatar from '@/components/member-avatar/member-avatar.vue'
 import AvatarStack from '@/components/member-avatar/avatar-stack.vue'
 import WorkbenchConfirm from '@/components/workbench-confirm/workbench-confirm.vue'
+import TaskManagementActions from '@/components/task-management-actions/task-management-actions.vue'
 
 export default {
-  components: { MemberAvatar, AvatarStack, WorkbenchConfirm },
+  components: { MemberAvatar, AvatarStack, WorkbenchConfirm, TaskManagementActions },
   props: {
     id: { type: String, required: true },
     requestedVersion: { type: String, default: '' },
     uid: { type: String, required: true },
+    revision: Number,
     embedded: Boolean,
     personal: Boolean,
-    delivery: Boolean
+    delivery: Boolean,
+    workspaceBusy: Boolean
   },
-  emits: ['open', 'changed'],
+  emits: ['open', 'changed', 'full', 'navigate', 'manage'],
   data() {
     return {
       removal: null, project: null, task: null, members: [], projectTasks: [], submissions: [],
       statusLabels, reviewLabels: { pending: '待审核', approved: '已通过', returned: '已退回', withdrawn: '已撤回' },
       busy: false, error: '', progressNote: '', summary: '', url: '', comment: '', submitAttempt: null,
-      files: [], uploading: false, progressOpen: false, submitOpen: false, historyOpen: false, viewVersion: ''
+      files: [], uploading: false, progressOpen: false, submitOpen: false, historyOpen: false, viewVersion: '', managementOpen: false
     }
   },
   computed: {
+    fieldPrefix() { return this.personal ? 'personal-task' : this.delivery ? 'delivery-task' : 'task' },
     people() {
       return Object.fromEntries(this.members.map(member => [
         member.uid, member.nickname + (['left', 'removed'].includes(member.status) ? '（已离组）' : '')
@@ -235,11 +268,32 @@ export default {
       return [...this.submissions].sort((left, right) => Number(right.submissionId === this.requestedVersion) - Number(left.submissionId === this.requestedVersion))
     }
   },
-  watch: { requestedVersion() { this.viewVersion = '' } },
+  watch: {
+    requestedVersion() { this.viewVersion = '' },
+    revision(value) { if (value !== undefined) this.load() }
+  },
   mounted() { this.load() },
   beforeUnmount() { this.disposed = true },
   methods: {
     formatTime,
+    toggleManagement() {
+      this.managementOpen = !this.managementOpen
+      if (this.managementOpen) this.$refs.managementTrigger?.focus()
+    },
+    closeManagementOnBlur(event) {
+      if (!event.currentTarget.contains(event.relatedTarget)) this.managementOpen = false
+    },
+    closeManagementOnEscape(event) {
+      if (!this.managementOpen) return
+      event.stopPropagation()
+      this.$refs.managementTrigger?.focus()
+      this.managementOpen = false
+    },
+    runManagementAction(action, task) {
+      this.$refs.managementTrigger?.focus()
+      this.managementOpen = false
+      this.$emit('manage', action, task)
+    },
     versionLabel(item) {
       if (this.task?.status === 'recheck' && this.activeSubmission?.submissionId === item.submissionId) return '待复核'
       return this.reviewLabels[item.reviewStatus] || '已提交'
@@ -329,20 +383,34 @@ export default {
       if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB'
       return (bytes / 1048576).toFixed(2) + ' MB'
     },
-    pickFiles() {
+    pickFiles(event) {
       if (this.uploading || this.busy) return
+      // #ifdef H5
+      const input = event.target
+      const selected = Array.from(input.files || [])
+      input.value = ''
+      return this.uploadFiles(selected)
+      // #endif
+      // #ifndef H5
       uni.chooseFile({
         count: 5,
-        success: async res => {
-          this.uploading = true
-          this.error = ''
-          try {
-            for (const file of res.tempFiles || []) await this.uploadFile(file)
-          } catch (error) {
-            this.error = error.message
-          } finally { this.uploading = false }
-        }
+        success: res => this.uploadFiles(res.tempFiles || [])
       })
+      // #endif
+    },
+    async uploadFiles(selected) {
+      if (!selected.length) return
+      if (selected.length > 5) {
+        this.error = '每次最多选择 5 个文件，请重新选择。'
+        return
+      }
+      this.uploading = true
+      this.error = ''
+      try {
+        for (const file of selected) await this.uploadFile(file)
+      } catch (error) {
+        this.error = error.message
+      } finally { this.uploading = false }
     },
     async uploadFile(file) {
       const fileName = file.name || '附件'
@@ -468,6 +536,28 @@ export default {
 .task-detail .btn,.task-detail .entry { display:inline-flex; align-items:center; justify-content:center; width:auto; padding:5px 10px; border:1px solid var(--line); border-radius:7px; background:var(--raised); color:var(--ink); font-size:13px; text-decoration:none; white-space:normal; }
 .task-detail .btn:hover,.task-detail .entry:hover { border-color:var(--accent); }
 .task-detail .btn.primary { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
+.task-management { position: relative; }
+.task-management > .task-management-menu {
+  position: absolute;
+  z-index: 4;
+  inset-block-start: calc(100% + 6px);
+  inset-inline-end: 0;
+  display: grid;
+  gap: 2px;
+  width: max-content;
+  min-width: 144px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--paper);
+  box-shadow: 0 8px 24px var(--canvas-float-shadow);
+}
+.task-management-menu :deep(.wb-control) { justify-content: flex-start; width: 100%; border-color: transparent; }
+.task-management-menu :deep(.is-danger) { margin-top: 3px; }
+.attachment-picker { position: relative; cursor: pointer; }
+.attachment-picker input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: inherit; }
+.attachment-picker:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.attachment-picker.is-disabled { opacity: .48; cursor: not-allowed; }
 .task-detail .entry { margin:3px 5px 3px 0; }
 .field { display:block; box-sizing:border-box; width:100%; padding:7px 9px; border:1px solid var(--line); border-radius:7px; background:var(--raised); color:var(--ink); font-size:14px; }
 textarea.field { min-height:75px; height:75px; resize:vertical; }
