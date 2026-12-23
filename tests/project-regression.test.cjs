@@ -74,6 +74,8 @@ function aggregateQuery(tables, name) {
 let live
 let conflictCount
 let queryLog
+const replaceField = Symbol('replace document field')
+
 function source(tables, transactional) {
   return {
     collection(name) {
@@ -81,7 +83,16 @@ function source(tables, transactional) {
         aggregate: () => aggregateQuery(tables, name),
         doc: id => ({
           get: async () => ({ data: structuredClone(tables[name][id] ?? null) }),
-          update: async fields => Object.assign(tables[name][id], fields),
+          update: async fields => {
+            const row = tables[name][id]
+            const { recheck } = fields
+            if (name !== 'tasks' || !recheck || typeof recheck !== 'object') return Object.assign(row, fields)
+            if (replaceField in recheck) return Object.assign(row, fields, { recheck: recheck[replaceField] })
+            if (row.recheck === null) {
+              throw Object.assign(new Error("Cannot create field 'action' in element {recheck: null}"), { errCode: 100104 })
+            }
+            return Object.assign(row, fields, { recheck: { ...row.recheck, ...recheck } })
+          },
           set: async fields => { tables[name][id] = { ...structuredClone(fields), _id: id } },
           remove: async () => { delete tables[name][id] }
         }),
@@ -106,7 +117,8 @@ const db = {
     aggregate: { sum: sum => ({ sum }), cond: cond => ({ cond }), eq: eq => ({ eq }) },
     in: values => ({ in: values }), eq: value => value, exists: value => ({ exists: value }),
     neq: value => ({ neq: value }), gt: value => ({ gt: value }), lte: value => ({ lte: value }),
-    or: (...options) => ({ or: options })
+    or: (...options) => ({ or: options }),
+    set: value => ({ [replaceField]: value })
   },
   collection: name => source(live, false).collection(name),
   startTransaction: async () => {
@@ -744,15 +756,23 @@ test('automatic recheck follows approved successors and waits for replacement pr
   live.projects.p.recheckPolicy = 'automatic'
   reviewedTask('A')
   reviewedTask('B', 'approved', ['A'])
+  live.tasks.B.recheck = null
   reviewedTask('C', 'pending_review', ['B'])
   task('D', 'not_started', ['B'])
   task('E', 'in_progress', ['A'])
+  reviewedTask('F', 'recheck', ['A'])
+  live.tasks.F.recheck = { action: 'update_review_basis', legacyDetail: '旧复核信息' }
   const input = { taskId: 'A', action: 'revoke_acceptance', reason: '修订测量' }
   const preview = await tasks.previewReviewChange('two', input)
   assert.ok(preview.impacts.some(row => row.taskId === 'D' && row.toStatus === 'waiting'))
   assert.equal((await confirmChange('two', input, preview)).errCode, 0)
   assert.equal(live.tasks.B.status, 'recheck')
   assert.equal(live.tasks.C.status, 'recheck')
+  for (const id of ['B', 'C', 'F']) {
+    const event = live.task_submissions[id + '-v1'].reviewHistory.at(-1)
+    assert.deepEqual(live.tasks[id].recheck, event)
+    assert.equal(event.reason, input.reason)
+  }
   assert.equal(live.tasks.D.status, 'not_started')
   assert.equal(live.tasks.E.version, 1)
   assert.equal((await tasks.getProjectProgress('one', { projectId: 'p' })).approved, 0)
@@ -770,6 +790,7 @@ test('automatic recheck follows approved successors and waits for replacement pr
   await tasks.reviewSubmission('one', { taskId: 'A', submissionId: fresh.submissionId, decision: 'approve' })
   const outcomes = await Promise.all(['one', 'two'].map(uid => invoke(uid, 'reviewSubmission', recheck)))
   assert.deepEqual(outcomes.map(row => row.errCode).sort(), [0, 'REVIEW_CONFLICT'])
+  assert.equal(live.tasks.B.recheck, null)
   assert.deepEqual(live.task_submissions['B-v1'].reviewHistory.map(row => row.action),
     ['original_review', 'revoke_acceptance', 'recheck'])
   assert.equal(live.task_submissions['B-v1'].reviewHistory[0].comment, '原验收意见')

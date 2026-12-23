@@ -248,7 +248,9 @@ function checkPrerequisites(ids, graph, projectId, draft) {
 
 async function patchTask(transaction, task, fields) {
   const patch = { ...fields, version: task.version + 1, updatedAt: Date.now() }
-  await transaction.collection('tasks').doc(task._id).update(patch)
+  // Replace the whole review event. A nested update cannot merge into null on Alipay Cloud.
+  const update = patch.recheck == null ? patch : { ...patch, recheck: command.set(patch.recheck) }
+  await transaction.collection('tasks').doc(task._id).update(update)
   return { ...task, ...patch }
 }
 
