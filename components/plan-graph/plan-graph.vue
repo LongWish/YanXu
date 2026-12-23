@@ -11,7 +11,7 @@
         <button v-if="manager" id="new-task" class="primary" :disabled="!editable" @click="$emit('create')">＋ 新建任务</button>
       </view>
     </view>
-    <view class="graph-stage" :data-effect="effects[effect].id" :style="{ '--node-width': nodeWidth + 'px', '--node-height': nodeHeight + 'px' }">
+    <view ref="stage" class="graph-stage" :data-effect="effects[effect].id" :style="{ '--node-width': nodeWidth + 'px', '--node-height': nodeHeight + 'px' }">
       <view class="graph-art" aria-hidden="true">
         <i class="graph-haze"></i><view class="graph-contours"><i></i><i></i><i></i></view>
       </view>
@@ -286,12 +286,15 @@ export default {
     if ([0, 1, 2].includes(effect)) this.effect = effect
     // #ifdef H5
     else if (matchMedia('(prefers-reduced-motion: reduce)').matches) this.effect = 1
+    const stage = this.element('stage')
     const viewport = this.element('viewport')
     if (typeof ResizeObserver !== 'undefined') {
-      this.observer = new ResizeObserver(() => {
+      this.observer = new ResizeObserver(entries => {
         this.measure()
-        if (this.fitActive) this.fit()
+        // Scrollbars change the visible frame without resizing the canvas stage.
+        if (this.fitActive && entries.some(entry => entry.target === stage)) this.fit()
       })
+      this.observer.observe(stage)
       this.observer.observe(viewport)
     }
     this.measure()
@@ -424,11 +427,11 @@ export default {
       else this.fit()
     },
     fit() {
-      const viewport = this.element('viewport')
+      const stage = this.element('stage')
       if (this.stopDrag) return
-      if (!viewport?.clientWidth) return
+      if (!stage?.clientWidth || !stage.clientHeight) return
       this.fitActive = true
-      this.zoom = Math.max(0.35, Math.min(1, (viewport.clientWidth - 48) / this.diagram.width, (viewport.clientHeight - 76) / this.diagram.height))
+      this.zoom = Math.max(0.35, Math.min(1, (stage.clientWidth - 48) / this.diagram.width, (stage.clientHeight - 76) / this.diagram.height))
       this.$nextTick(() => this.centerView(this.diagram.width / 2, this.diagram.height / 2, false))
     },
     organize() {
